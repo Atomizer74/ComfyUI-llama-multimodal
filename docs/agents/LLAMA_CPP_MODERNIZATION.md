@@ -80,11 +80,12 @@ Maintenance and development are performed with AI assistance under the repositor
 
 ## Current implementation note
 
-The native llama.cpp backend now accepts an optional auxiliary GGUF selection through
-`model_shards` on Compact Generate and Create Native Session. This is intended for separate
-target-model sidecars such as a Qwen4 external PLE table. It remains distinct from the main
-model GGUF, multimodal projector (`mmproj_path`), and external MTP draft GGUF. The runtime
-server path is unchanged.
+The native llama.cpp Create Native Session node accepts one optional auxiliary GGUF
+selection through JamePeng's `model_shards` constructor argument. This is intended for
+target-model sidecars such as a separate Qwen4 PLE table. It remains distinct from the main
+model GGUF, automatically discovered numbered model splits, multimodal projector
+(`mmproj_path`), and external MTP draft GGUF. The deprecated Compact Generate nodes do not
+expose this loading option, and the separate runtime-server path is unchanged.
 
 ## Current validation boundary
 
