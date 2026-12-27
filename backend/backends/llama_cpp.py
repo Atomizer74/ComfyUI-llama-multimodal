@@ -312,7 +312,6 @@ class LlamaCppSession:
             raise BackendError("The Llama.cpp session has already been unloaded.")
         reuse_kv_cache = request.pop("reuse_kv_cache", False)
         media_before_prompt = request.pop("media_before_prompt", False)
-        progress_callback = request.pop("progress_callback", None)
         interrupt_callback = request.pop("interrupt_callback", None)
         if not isinstance(reuse_kv_cache, bool):
             raise InputNormalizationError("reuse_kv_cache must be a boolean.")
@@ -339,7 +338,6 @@ class LlamaCppSession:
                 bindings=self._bindings,
                 reuse_kv_cache=reuse_kv_cache,
                 media_before_prompt=media_before_prompt,
-                progress_callback=progress_callback,
                 interrupt_callback=interrupt_callback,
                 **configuration,
                 **request,
@@ -1825,6 +1823,11 @@ def _create_completion_with_interrupt(
     """Run ordinary non-streaming completion while monitoring interruption."""
     if interrupt_callback is None:
         return llm.create_chat_completion(reuse_kv_cache=reuse_kv_cache, **completion_kwargs)
+    if not callable(getattr(llm._llama, "abort", None)):
+        raise BackendError(
+            "The installed llama-cpp-python backend does not expose Llama.abort(); "
+            "native ComfyUI cancellation is unavailable."
+        )
     stop_watcher = Event()
     interruption: list[BaseException] = []
 
@@ -1909,7 +1912,6 @@ def run_chat(
     custom_chat_template: str = "",
     reuse_kv_cache: bool = False,
     media_before_prompt: bool = False,
-    progress_callback: Any = None,
     interrupt_callback: Any = None,
 ) -> LlamaCppResult:
     if not isinstance(reuse_kv_cache, bool):
