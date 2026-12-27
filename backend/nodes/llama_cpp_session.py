@@ -320,7 +320,14 @@ def _runtime_server_arguments(
                 hardware["flash_attention"]
             ],
             "--load-mode",
-            hardware["load_mode"],
+            {
+                "auto": "auto",
+                "none": "none",
+                "mmap": "mmap",
+                "mlock": "mlock",
+                "mmap_mlock": "mmap+mlock",
+                "direct_io": "dio",
+            }[hardware["load_mode"]],
             "--lazy-mode",
             hardware["lazy_mode"],
             "--reasoning",
@@ -336,8 +343,8 @@ def _runtime_server_arguments(
     if hardware["moe_cache_size"] > 0:
         arguments.extend(
             (
-                "--moe-cache-size",
-                str(hardware["moe_cache_size"] * 1024 * 1024),
+                "--moe-cache-mib",
+                str(hardware["moe_cache_size"]),
                 "--moe-cache-cpu-share",
                 str(hardware["moe_cache_cpu_share"]),
             )
