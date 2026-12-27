@@ -545,9 +545,11 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
             display_name="[llama.cpp] Create Native Session",
             category=f"{BASE_CATEGORY}/session",
             description=(
-                "Keeps one Llama.cpp model resident until Llama.cpp Unload Session. "
-                "Sessions left open during an interrupted workflow unload at prompt end. "
-                "Place this before Start Loop and carry its session through End Loop."
+                "Keeps one Llama.cpp model resident across requests. Generate can "
+                "release the native model while keeping this handle reusable; Unload "
+                "Session permanently closes the handle. Sessions left open during an "
+                "interrupted workflow unload at prompt end. Place this before Start Loop "
+                "and carry its session through End Loop."
             ),
             is_input_list=True,
             not_idempotent=True,
