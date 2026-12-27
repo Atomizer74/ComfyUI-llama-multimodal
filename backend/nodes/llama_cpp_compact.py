@@ -58,6 +58,26 @@ COMPACT_CATEGORY = f"{BASE_CATEGORY}/compact"
 MODEL_PRESETS_DIRECTORY = Path(__file__).resolve().parents[2] / "presets" / "model"
 
 
+def _model_shard_options() -> list[str]:
+    model_options, _ = _gguf_options()
+    filenames = [name for name in model_options if name != NO_MODEL_OPTION]
+    return [NO_MMPROJ_OPTION, *filenames]
+
+
+def _resolve_model_shard_selection(value: Any) -> tuple[str, ...]:
+    selection = unwrap_optional_scalar(
+        "model_shard_path", value, NO_MMPROJ_OPTION
+    )
+    if not isinstance(selection, str):
+        raise InputNormalizationError("model_shard_path must be a GGUF selection.")
+    path = _resolve_gguf_selection(
+        selection,
+        label="additional model shard GGUF",
+        required=False,
+    )
+    return (path,) if path else ()
+
+
 def _draft_gguf_options() -> list[str]:
     model_options, _ = _gguf_options()
     filenames = [name for name in model_options if name != NO_MODEL_OPTION]
@@ -1283,6 +1303,15 @@ def _compact_common_inputs(*, include_video_with_audio: bool = True) -> list[Any
     inputs = [
         io.Combo.Input("model_path", options=model_options, default=model_options[0]),
         io.Combo.Input("mmproj_path", options=mmproj_options, default=NO_MMPROJ_OPTION),
+        io.Combo.Input(
+            "model_shard_path",
+            options=_model_shard_options(),
+            default=NO_MMPROJ_OPTION,
+            tooltip=(
+                "Optional auxiliary GGUF file, such as an external Qwen4 PLE table. "
+                "The main model, projector, and MTP draft are selected separately."
+            ),
+        ),
         LlamaCppModelProfileType.Input(
             "model_profile",
             tooltip="Required output from [llama.cpp] Model Profile.",
@@ -1344,6 +1373,7 @@ def build_compact_session_kwargs(
     speculative: Any = None,
     n_ctx: Any,
     verbose: Any,
+    model_shard_path: Any = NO_MMPROJ_OPTION,
     custom_chat_template: Any = "",
 ) -> dict[str, Any]:
     """Resolve Compact node fields that must remain fixed for one session."""
@@ -1467,6 +1497,7 @@ def build_compact_session_kwargs(
             label="mmproj GGUF",
             required=False,
         ),
+        "model_shards": _resolve_model_shard_selection(model_shard_path),
         "n_ctx": int(unwrap_optional_scalar("n_ctx", n_ctx, 8_192)),
         "thinking": thinking_value,
         "reasoning_strength": reasoning_config["reasoning_effort"],
@@ -1501,6 +1532,7 @@ def _execute_compact(
     verbose: Any,
     reasoning: Any = None,
     speculative: Any = None,
+    model_shard_path: Any = NO_MMPROJ_OPTION,
     outputs_as_lists: bool = False,
     sequential: bool = False,
 ) -> io.NodeOutput:
@@ -1643,6 +1675,7 @@ def _execute_compact(
             required=True,
         ),
         mmproj_path=resolved_mmproj,
+        model_shards=_resolve_model_shard_selection(model_shard_path),
         system=str(unwrap_required_scalar("system", system)),
         prompt=(
             prompt_items[0]
@@ -1741,6 +1774,7 @@ class _LlamaCppGenerateNodeBase(io.ComfyNode):
         prefill_profile=None,
         reasoning=None,
         speculative=None,
+        model_shard_path=NO_MMPROJ_OPTION,
     ) -> io.NodeOutput:
         return _execute_compact(
             model_path=model_path,
@@ -1761,6 +1795,7 @@ class _LlamaCppGenerateNodeBase(io.ComfyNode):
             verbose=verbose,
             reasoning=reasoning,
             speculative=speculative,
+            model_shard_path=model_shard_path,
             outputs_as_lists=cls.outputs_as_lists,
             sequential=cls.sequential,
         )

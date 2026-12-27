@@ -529,6 +529,7 @@ class LlamaCppSession:
             label="mmproj_path",
             required=has_media,
         )
+        model_shards = _resolve_model_shards(configuration.get("model_shards", ()))
         gpu_layers = str(configuration.get("gpu_layers", "all"))
         if gpu_layers not in {"auto", "all", "cpu"}:
             raise InputNormalizationError("gpu_layers must be auto, all, or cpu.")
@@ -610,6 +611,7 @@ class LlamaCppSession:
         model_kwargs, chat_handler = _native_model_kwargs(
             self._bindings,
             model_path=model_path,
+            model_shards=model_shards,
             mmproj_path=mmproj_path,
             has_media=has_media,
             handler=handler,
@@ -1046,6 +1048,33 @@ def _resolve_file(value: str, *, label: str, required: bool) -> str | None:
     return str(path)
 
 
+def _resolve_model_shards(value: Any) -> tuple[str, ...]:
+    """Resolve optional auxiliary GGUF files passed through Llama.model_shards."""
+    if value is None:
+        return ()
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise InputNormalizationError("model_shards must be a list or tuple of GGUF paths.")
+
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        if not isinstance(item, (str, Path)) or not str(item).strip():
+            raise InputNormalizationError(
+                f"model_shards[{index}] must be a non-empty GGUF file path."
+            )
+        path = _resolve_file(
+            str(item), label=f"model_shards[{index}]", required=True
+        )
+        assert path is not None
+        if path in seen:
+            raise InputNormalizationError(
+                f"model_shards contains the same GGUF file more than once: {path}"
+            )
+        seen.add(path)
+        resolved.append(path)
+    return tuple(resolved)
+
+
 def _data_uri(mime_type: str, payload: bytes) -> str:
     encoded = base64.b64encode(payload).decode("ascii")
     return f"data:{mime_type};base64,{encoded}"
@@ -1396,6 +1425,7 @@ def _native_model_kwargs(
     native: LlamaCppBindings,
     *,
     model_path: str,
+    model_shards: tuple[str, ...],
     mmproj_path: str | None,
     has_media: bool,
     handler: str,
@@ -1451,6 +1481,8 @@ def _native_model_kwargs(
         "type_v": _kv_cache_type_id("type_v", type_v),
         "verbose": bool(verbose),
     }
+    if model_shards:
+        model_kwargs["model_shards"] = model_shards
     if n_ubatch_override is not None:
         model_kwargs["n_ubatch"] = n_ubatch_override
     if not has_media:
@@ -1781,6 +1813,7 @@ def run_chat(
     *,
     model_path: str,
     mmproj_path: str = "",
+    model_shards: list[str] | tuple[str, ...] | None = None,
     handler: str = "auto",
     system: str,
     prompt: str,
@@ -1850,6 +1883,7 @@ def run_chat(
     )
     ngram_configuration = normalize_ngram_speculative(ngram_speculative)
     resolved_model = _resolve_file(model_path, label="model_path", required=True)
+    resolved_model_shards = _resolve_model_shards(model_shards)
     has_media = bool(media.items)
     resolved_mmproj = (
         _resolve_file(mmproj_path, label="mmproj_path", required=False)
@@ -1954,6 +1988,7 @@ def run_chat(
             model_kwargs, chat_handler = _native_model_kwargs(
                 native,
                 model_path=resolved_model,
+                model_shards=resolved_model_shards,
                 mmproj_path=resolved_mmproj,
                 has_media=has_media,
                 handler=handler,

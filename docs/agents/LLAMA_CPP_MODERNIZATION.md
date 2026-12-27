@@ -78,6 +78,14 @@ Maintenance and development are performed with AI assistance under the repositor
 - [ ] Keep installation notes aligned with the actual JamePeng wheel/API requirements.
 - [ ] Introduce version tags only when the owner considers a milestone stable and has approved a release.
 
+## Current implementation note
+
+The native llama.cpp backend now accepts an optional auxiliary GGUF selection through
+`model_shards` on Compact Generate and Create Native Session. This is intended for separate
+target-model sidecars such as a Qwen4 external PLE table. It remains distinct from the main
+model GGUF, multimodal projector (`mmproj_path`), and external MTP draft GGUF. The runtime
+server path is unchanged.
+
 ## Current validation boundary
 
 Passing unit tests do not prove that a model loads or performs correctly on a particular GPU. In particular, Qwen4 MTP, PLE, multimodal projector integration, VRAM reuse, and throughput need real-model validation on the target RunPod A40 setup. Local CPU tests are useful for API, parsing, lifecycle, list-mapping, and cancellation logic, but cannot replace that GPU validation.

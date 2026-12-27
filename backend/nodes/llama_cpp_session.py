@@ -37,6 +37,7 @@ from .llama_cpp_compact import (
     LlamaCppModelProfileType,
     LlamaCppReasoningConfigType,
     LlamaCppSpeculativeConfigType,
+    _model_shard_options,
     _sequential_media_bundles,
     _sequential_prompts,
     build_compact_session_kwargs,
@@ -542,6 +543,7 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
     @classmethod
     def define_schema(cls) -> io.Schema:
         model_options, mmproj_options = _gguf_options()
+        model_shard_options = _model_shard_options()
         return io.Schema(
             node_id="LlamaCppMtmd_CreateSession",
             display_name="[llama.cpp] Create Native Session",
@@ -561,6 +563,15 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
                 ),
                 io.Combo.Input(
                     "mmproj_path", options=mmproj_options, default=NO_MMPROJ_OPTION
+                ),
+                io.Combo.Input(
+                    "model_shard_path",
+                    options=model_shard_options,
+                    default=NO_MMPROJ_OPTION,
+                    tooltip=(
+                        "Optional auxiliary GGUF file, such as an external Qwen4 PLE table. "
+                        "The main model, projector, and MTP draft are selected separately."
+                    ),
                 ),
                 LlamaCppModelProfileType.Input("model_profile", optional=True),
                 io.Combo.Input(

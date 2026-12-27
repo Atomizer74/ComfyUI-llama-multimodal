@@ -2151,6 +2151,35 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     )
 
 
+def test_compact_model_shard_selection_is_optional_and_resolved(monkeypatch):
+    install_comfy_api_stub(monkeypatch)
+    compact_module = importlib.import_module("backend.nodes.llama_cpp_compact")
+    monkeypatch.setattr(
+        compact_module,
+        "_resolve_gguf_selection",
+        lambda selection, *, label, required: (
+            "" if selection == "[none]" else f"/models/{selection}"
+        ),
+    )
+
+    base = compact_module.build_compact_session_kwargs(
+        model_path="main.gguf",
+        mmproj_path="[none]",
+        n_ctx=4096,
+        verbose=False,
+    )
+    assert base["model_shards"] == ()
+
+    with_shard = compact_module.build_compact_session_kwargs(
+        model_path="main.gguf",
+        mmproj_path="[none]",
+        model_shard_path="ple.gguf",
+        n_ctx=4096,
+        verbose=False,
+    )
+    assert with_shard["model_shards"] == ("/models/ple.gguf",)
+
+
 def test_compact_sequential_media_bundles_are_atomic_and_modality_ordered(monkeypatch):
     install_comfy_api_stub(monkeypatch)
     compact_module = importlib.import_module("backend.nodes.llama_cpp_compact")

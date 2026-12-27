@@ -380,6 +380,42 @@ def test_target_only_path_does_not_import_or_pass_speculative_binding(
     )
 
     assert "draft_model" not in FakeLlama.instances[0].kwargs
+    assert "model_shards" not in FakeLlama.instances[0].kwargs
+
+
+def test_additional_model_shards_are_resolved_and_forwarded(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    ple = tmp_path / "ple.gguf"
+    ple.write_bytes(b"ple")
+
+    run_chat(
+        model_path=str(model),
+        model_shards=[str(ple)],
+        system="",
+        prompt="hello",
+        media=normalize_images(None),
+        bindings=make_bindings(),
+    )
+
+    assert FakeLlama.instances[0].kwargs["model_shards"] == (str(ple.resolve()),)
+
+
+def test_model_shards_reject_a_single_string_before_loading(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    with pytest.raises(
+        InputNormalizationError, match="model_shards must be a list or tuple"
+    ):
+        run_chat(
+            model_path=str(model),
+            model_shards="ple.gguf",
+            system="",
+            prompt="hello",
+            media=normalize_images(None),
+            bindings=make_bindings(),
+        )
+
+    assert FakeLlama.instances == []
 
 
 def test_text_only_generate_omits_selected_mmproj_but_forwards_thinking(tmp_path):
