@@ -1305,6 +1305,8 @@ def _create_handler(
             template_arguments["preserve_thinking"] = True
         if reasoning_strength is not None:
             template_arguments["reasoning_strength"] = reasoning_strength
+            if handler == "generic":
+                template_arguments["reasoning_effort"] = reasoning_strength
         handler_kwargs["extra_template_arguments"] = template_arguments
     if handler == "generic":
         handler_kwargs["chat_format"] = custom_chat_template or None
@@ -1384,6 +1386,7 @@ def _install_text_template_handler(
         template_arguments["preserve_thinking"] = True
     if reasoning_strength is not None:
         template_arguments["reasoning_strength"] = reasoning_strength
+        template_arguments["reasoning_effort"] = reasoning_strength
     configured_formatter = partial(formatter, **template_arguments)
     llm.chat_handler = to_handler(configured_formatter)
     return True
