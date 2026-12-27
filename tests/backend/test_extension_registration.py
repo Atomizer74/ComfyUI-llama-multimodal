@@ -2179,6 +2179,10 @@ def test_compact_model_shard_selection_is_optional_and_resolved(monkeypatch):
     )
     assert with_shard["model_shards"] == ("/models/ple.gguf",)
 
+    schema = compact_module.LlamaCppProfiledGenerateNode.define_schema()
+    input_names = [field.name for field in schema.inputs]
+    assert input_names.index("video_with_audio") == input_names.index("video") + 1
+
 
 def test_compact_sequential_media_bundles_are_atomic_and_modality_ordered(monkeypatch):
     install_comfy_api_stub(monkeypatch)

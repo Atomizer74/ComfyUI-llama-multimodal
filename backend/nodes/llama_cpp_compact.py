@@ -1349,7 +1349,7 @@ def _compact_common_inputs(*, include_video_with_audio: bool = True) -> list[Any
     ]
     if include_video_with_audio:
         inputs.insert(
-            14,
+            15,
             io.Boolean.Input(
                 "video_with_audio",
                 default=False,
