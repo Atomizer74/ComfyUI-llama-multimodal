@@ -569,8 +569,10 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
                     options=model_shard_options,
                     default=NO_MMPROJ_OPTION,
                     tooltip=(
-                        "Optional auxiliary GGUF file, such as an external Qwen4 PLE table. "
-                        "The main model, projector, and MTP draft are selected separately."
+                        "Optional additional GGUF loaded alongside the target model through "
+                        "JamePeng's model_shards argument. Use for a separate PLE or other "
+                        "auxiliary table; do not select numbered model splits, mmproj, or "
+                        "a speculative draft model here."
                     ),
                 ),
                 LlamaCppModelProfileType.Input("model_profile", optional=True),
