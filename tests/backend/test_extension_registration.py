@@ -801,6 +801,8 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "Qwen 3.5+ Thinking",
         "Qwen 3.8 Non-Thinking",
         "Qwen 3.8 Thinking",
+        "Qwen4 Non-thinking",
+        "Qwen4 Thinking",
         "Custom",
     ]
     assert all(
@@ -844,6 +846,23 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert qwen35_non_thinking_profile["recommended_reasoning_mode"] == "off"
     assert qwen35_non_thinking_profile["temperature"] == 0.7
     assert qwen35_non_thinking_profile["top_p"] == 0.8
+    qwen4_thinking_profile = compact_profile_class.execute(
+        **{**model_profile_defaults, "profile": "Qwen4 Thinking"}
+    )[0]
+    assert qwen4_thinking_profile["handler"] == "auto"
+    assert qwen4_thinking_profile["recommended_reasoning_mode"] == "on"
+    assert qwen4_thinking_profile["temperature"] == 1.0
+    assert qwen4_thinking_profile["top_p"] == 0.95
+    assert qwen4_thinking_profile["top_k"] == 20
+    assert qwen4_thinking_profile["min_p"] == 0.0
+    assert qwen4_thinking_profile["presence_penalty"] == 0.0
+    qwen4_non_thinking_profile = compact_profile_class.execute(
+        **{**model_profile_defaults, "profile": "Qwen4 Non-thinking"}
+    )[0]
+    assert qwen4_non_thinking_profile["recommended_reasoning_mode"] == "off"
+    assert qwen4_non_thinking_profile["temperature"] == 0.7
+    assert qwen4_non_thinking_profile["top_p"] == 0.8
+    assert qwen4_non_thinking_profile["presence_penalty"] == 1.5
     qwen3_vl_profile = compact_profile_class.execute(
         **{**model_profile_defaults, "profile": "Qwen 3 VL"}
     )[0]
