@@ -2436,6 +2436,61 @@ def test_native_session_unloads_model_after_comfyui_interrupt(tmp_path):
     session.close()
 
 
+def test_interrupt_before_model_load_skips_native_initialization(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    class InterruptProcessingException(BaseException):
+        pass
+
+    def interrupt():
+        raise InterruptProcessingException("cancel before load")
+
+    with pytest.raises(InterruptProcessingException, match="cancel before load"):
+        run_chat(
+            model_path=str(model),
+            system="",
+            prompt="hello",
+            media=normalize_media(),
+            max_tokens=16,
+            bindings=make_bindings(),
+            interrupt_callback=interrupt,
+        )
+
+    assert FakeLlama.instances == []
+
+
+def test_fast_completion_checks_for_interrupt_after_watcher_stops(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    class InterruptProcessingException(BaseException):
+        pass
+
+    checks = []
+
+    def interrupt():
+        checks.append(True)
+        if len(checks) == 2:
+            raise InterruptProcessingException("interrupt after fast completion")
+
+    with pytest.raises(
+        InterruptProcessingException, match="interrupt after fast completion"
+    ):
+        run_chat(
+            model_path=str(model),
+            system="",
+            prompt="hello",
+            media=normalize_media(),
+            max_tokens=16,
+            bindings=make_bindings(),
+            interrupt_callback=interrupt,
+        )
+
+    assert len(checks) == 2
+    assert len(FakeLlama.instances) == 1
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is False
+    assert FakeLlama.instances[0].closed is True
+
+
 def test_internal_mtp_supports_multimodal_target_with_projector(tmp_path):
     model, mmproj = gguf_files(tmp_path)
     FakeLlama.nextn_layers = 2
