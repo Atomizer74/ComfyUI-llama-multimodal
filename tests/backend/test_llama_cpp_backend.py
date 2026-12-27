@@ -105,6 +105,21 @@ class FakeLlama:
         self.completion_kwargs_history.append(kwargs)
         if type(self).generation_error is not None:
             raise type(self).generation_error
+        if kwargs.get("stream"):
+            return iter(
+                [
+                    {"choices": [{"delta": {"reasoning_content": "thinking"}}]},
+                    {"choices": [{"delta": {"content": "hello"}}]},
+                    {
+                        "choices": [{"delta": {}, "finish_reason": "stop"}],
+                        "usage": {
+                            "prompt_tokens": 10,
+                            "completion_tokens": 2,
+                            "total_tokens": 12,
+                        },
+                    },
+                ]
+            )
         return type(self).response
 
     def tokenize(self, value, *, add_bos, special):
@@ -2263,3 +2278,51 @@ def test_generation_error_releases_model_without_closing_session_handle(tmp_path
     assert len(FakeLlama.instances) == 2
     assert result.metrics["session"]["model_reused"] is False
     session.close()
+
+
+def test_streaming_completion_collects_reasoning_and_reports_progress(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    progress = []
+
+    result = run_chat(
+        model_path=str(model),
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        max_tokens=16,
+        bindings=make_bindings(),
+        progress_callback=lambda current, total: progress.append((current, total)),
+    )
+
+    assert result.response == "hello"
+    assert result.thinking == "thinking"
+    assert result.raw["choices"][0]["finish_reason"] == "stop"
+    assert result.raw["usage"]["completion_tokens"] == 2
+    assert progress == [(1, 16), (2, 16)]
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is True
+
+
+def test_streaming_completion_propagates_interruption_and_closes_stream(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    checks = []
+
+    def interrupt():
+        checks.append(True)
+        if len(checks) == 2:
+            raise type("InterruptProcessingException", (Exception,), {})(
+                "interrupted"
+            )
+
+    with pytest.raises(Exception, match="interrupted") as error:
+        run_chat(
+            model_path=str(model),
+            system="",
+            prompt="hello",
+            media=normalize_media(),
+            max_tokens=16,
+            bindings=make_bindings(),
+            interrupt_callback=interrupt,
+        )
+
+    assert error.value.__class__.__name__ == "InterruptProcessingException"
+    assert FakeLlama.instances[0].closed is True
