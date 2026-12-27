@@ -845,10 +845,10 @@ def _normalize_native_speculative(
             )
         return None
 
-    if has_media:
+    if has_media and provider == "off":
         raise InputNormalizationError(
-            "Native speculative decoding currently supports text-only generation; "
-            "disconnect IMAGE, AUDIO, and VIDEO inputs."
+            "DFlash and DSpark are currently restricted to text-only generation "
+            "in this node; disconnect IMAGE, AUDIO, and VIDEO inputs."
         )
 
     if provider != "off":
