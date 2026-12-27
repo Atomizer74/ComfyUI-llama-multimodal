@@ -213,7 +213,9 @@ class _LlamaPublicAdapter:
     def abort(self) -> None:
         abort = getattr(self._llama, "abort", None)
         if not callable(abort):
-            raise BackendError("The installed llama-cpp-python backend does not expose Llama.abort().")
+            raise BackendError(
+                "The installed llama-cpp-python backend does not expose Llama.abort()."
+            )
         abort()
 
     def close(self) -> None:
@@ -1822,7 +1824,9 @@ def _create_completion_with_interrupt(
 ) -> Any:
     """Run ordinary non-streaming completion while monitoring interruption."""
     if interrupt_callback is None:
-        return llm.create_chat_completion(reuse_kv_cache=reuse_kv_cache, **completion_kwargs)
+        return llm.create_chat_completion(
+            reuse_kv_cache=reuse_kv_cache, **completion_kwargs
+        )
     if not callable(getattr(llm._llama, "abort", None)):
         raise BackendError(
             "The installed llama-cpp-python backend does not expose Llama.abort(); "
@@ -1843,10 +1847,14 @@ def _create_completion_with_interrupt(
                     _LOGGER.exception("Failed to signal native llama.cpp abort.")
                 return
 
-    watcher = Thread(target=watch_interruption, name="llama-cpp-interrupt-watcher", daemon=True)
+    watcher = Thread(
+        target=watch_interruption, name="llama-cpp-interrupt-watcher", daemon=True
+    )
     watcher.start()
     try:
-        result = llm.create_chat_completion(reuse_kv_cache=reuse_kv_cache, **completion_kwargs)
+        result = llm.create_chat_completion(
+            reuse_kv_cache=reuse_kv_cache, **completion_kwargs
+        )
     finally:
         stop_watcher.set()
         watcher.join()
