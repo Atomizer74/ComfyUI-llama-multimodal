@@ -1,6 +1,6 @@
 {
   "name": "Qwen4 Thinking",
-  "handler": "auto",
+  "handler": "generic",
   "recommended_reasoning_mode": "on",
   "temperature": 1.0,
   "top_p": 0.95,
