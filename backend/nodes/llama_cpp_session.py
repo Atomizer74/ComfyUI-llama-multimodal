@@ -243,8 +243,9 @@ def _runtime_server_arguments(
     if not isinstance(selected_chat_template, str):
         raise InputNormalizationError("custom_chat_template must be a string.")
 
+    default_server_hardware = {**DEFAULT_COMPACT_HARDWARE_PROFILE, "load_mode": "mmap"}
     hardware = normalize_compact_hardware_profile(
-        DEFAULT_COMPACT_HARDWARE_PROFILE
+        default_server_hardware
         if hardware_profile is None
         else unwrap_required_scalar("hardware_profile", hardware_profile)
     )
