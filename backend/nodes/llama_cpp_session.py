@@ -866,14 +866,30 @@ class LlamaCppSessionSequentialGenerateNode(io.ComfyNode):
         if profile is not None:
             common_request["model_profile"] = profile
 
-        results = [
-            resolved_session.generate(
-                **common_request,
-                prompt=item_prompt,
-                media=bundle,
+        progress_callback = None
+        interrupt_callback = None
+        if isinstance(resolved_session, LlamaCppSession):
+            total_tokens = common_request["max_tokens"] * len(bundles)
+            progress_callback, interrupt_callback = _comfy_generation_callbacks(
+                total_tokens
             )
-            for bundle, item_prompt in zip(bundles, prompts, strict=True)
-        ]
+        results = []
+        for index, (bundle, item_prompt) in enumerate(
+            zip(bundles, prompts, strict=True)
+        ):
+            request = {
+                **common_request,
+                "prompt": item_prompt,
+                "media": bundle,
+            }
+            if progress_callback is not None:
+                offset = index * common_request["max_tokens"]
+                request["progress_callback"] = (
+                    lambda current, _total, offset=offset, total=total_tokens:
+                    progress_callback(offset + current, total)
+                )
+                request["interrupt_callback"] = interrupt_callback
+            results.append(resolved_session.generate(**request))
         return _session_sequence_outputs(
             resolved_session,
             results,
@@ -963,16 +979,30 @@ class LlamaCppSessionPromptSequentialGenerateNode(io.ComfyNode):
         if profile is not None:
             common_request["model_profile"] = profile
 
-        results = [
-            resolved_session.generate(
-                **common_request,
-                prompt=item_prompt,
-                media=bundle,
-                reuse_kv_cache=reuse_value,
-                media_before_prompt=True,
+        progress_callback = None
+        interrupt_callback = None
+        if isinstance(resolved_session, LlamaCppSession):
+            total_tokens = common_request["max_tokens"] * len(prompts)
+            progress_callback, interrupt_callback = _comfy_generation_callbacks(
+                total_tokens
             )
-            for item_prompt in prompts
-        ]
+        results = []
+        for index, item_prompt in enumerate(prompts):
+            request = {
+                **common_request,
+                "prompt": item_prompt,
+                "media": bundle,
+                "reuse_kv_cache": reuse_value,
+                "media_before_prompt": True,
+            }
+            if progress_callback is not None:
+                offset = index * common_request["max_tokens"]
+                request["progress_callback"] = (
+                    lambda current, _total, offset=offset, total=total_tokens:
+                    progress_callback(offset + current, total)
+                )
+                request["interrupt_callback"] = interrupt_callback
+            results.append(resolved_session.generate(**request))
         return _session_sequence_outputs(
             resolved_session,
             results,
