@@ -2410,3 +2410,25 @@ def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
     assert formatter.call_kwargs["preserve_thinking"] is True
     assert formatter.call_kwargs["reasoning_effort"] == "high"
     assert formatter.call_kwargs["reasoning_strength"] == "high"
+
+
+def test_multimodal_jinja_handler_receives_preserve_thinking_kwargs(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="generic",
+        system="",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        thinking=True,
+        reasoning_strength="high",
+        preserve_thinking=True,
+        bindings=make_bindings(generic=FakeHandler),
+    )
+
+    arguments = FakeHandler.instances[0].kwargs["extra_template_arguments"]
+    assert arguments["enable_thinking"] is True
+    assert arguments["preserve_thinking"] is True
+    assert arguments["reasoning_effort"] == "high"
