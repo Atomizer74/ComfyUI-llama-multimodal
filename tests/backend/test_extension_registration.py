@@ -849,7 +849,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     qwen4_thinking_profile = compact_profile_class.execute(
         **{**model_profile_defaults, "profile": "Qwen4 Thinking"}
     )[0]
-    assert qwen4_thinking_profile["handler"] == "auto"
+    assert qwen4_thinking_profile["handler"] == "generic"
     assert qwen4_thinking_profile["recommended_reasoning_mode"] == "on"
     assert qwen4_thinking_profile["temperature"] == 1.0
     assert qwen4_thinking_profile["top_p"] == 0.95
