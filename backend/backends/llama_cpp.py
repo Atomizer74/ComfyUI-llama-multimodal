@@ -325,6 +325,7 @@ class LlamaCppSession:
             raise InputNormalizationError(
                 "Session reasoning_budget cannot exceed Generate max_tokens."
             )
+        model_was_loaded = self._native_session.llm is not None
         try:
             result = run_chat(
                 bindings=self._bindings,
@@ -334,13 +335,15 @@ class LlamaCppSession:
                 **request,
             )
         except Exception:
-            self.close()
+            # A failed request must not leave a partially-used native context behind,
+            # but it must not permanently invalidate the workflow's session handle.
+            self.unload_model()
             raise
         self._execution_count += 1
         result.metrics["model_unloaded"] = False
         result.metrics["session"] = {
             "execution_index": self._execution_count - 1,
-            "model_reused": self._execution_count > 1,
+            "model_reused": model_was_loaded,
             "unload_required": True,
         }
         result.media_diagnostics["model_unloaded_after_response"] = False
@@ -661,14 +664,20 @@ class LlamaCppSession:
                 )
         return chat_handler, model_path, mmproj_path
 
+    def unload_model(self) -> None:
+        """Release native model resources while keeping this workflow handle reusable."""
+        if self._closed:
+            return
+        with _NATIVE_EXECUTION_LOCK:
+            self._native_session.close()
+
     def close(self) -> None:
         if self._closed:
             return
         try:
-            with _NATIVE_EXECUTION_LOCK:
-                self._native_session.close()
-                self._closed = True
+            self.unload_model()
         finally:
+            self._closed = True
             untrack_session(self)
 
 
