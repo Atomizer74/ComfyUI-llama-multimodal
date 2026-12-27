@@ -1479,7 +1479,9 @@ def _native_model_kwargs(
             if effective_reasoning_strength is not None:
                 template_arguments["reasoning_strength"] = effective_reasoning_strength
                 if handler == "generic":
-                    template_arguments["reasoning_effort"] = effective_reasoning_strength
+                    template_arguments["reasoning_effort"] = (
+                        effective_reasoning_strength
+                    )
             handler_kwargs["extra_template_arguments"] = template_arguments
         if image_min_tokens_override is not None:
             handler_kwargs["image_min_tokens"] = image_min_tokens_override
