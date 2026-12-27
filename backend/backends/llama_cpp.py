@@ -2123,10 +2123,6 @@ def run_chat(
                         close_stream()
                 if interrupt_callback is not None:
                     interrupt_callback()
-                if progress_callback is not None:
-                    # A short response may legitimately finish before max_tokens;
-                    # complete the UI bar when generation ends normally.
-                    progress_callback(int(max_tokens), int(max_tokens))
                 raw = {
                     "choices": [
                         {
