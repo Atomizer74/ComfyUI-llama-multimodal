@@ -907,8 +907,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "OLLAMA_IMAGE_LIST_LLAMA_CPP_HARDWARE_RUNTIME_PROFILE"
     )
     manual_hardware_profile = hardware_class.execute(
-        "cpu", "FP16", "FP16", 3, 8, "disabled",
-        "none", "off", False, 0, 0, 0.0
+        "cpu", "FP16", "FP16", 3, 8, "disabled", "none", "off", False, 0, 0, 0.0
     )[0]
     assert manual_hardware_profile == {
         "gpu_layers": "cpu",
@@ -925,8 +924,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "moe_cache_cpu_share": 0.0,
     }
     custom_hardware_profile = hardware_class.execute(
-        "auto", "Q8_0", "Q4_0", 1, 12, "enabled",
-        "mmap", "auto", False, 0, 0, 0.0
+        "auto", "Q8_0", "Q4_0", 1, 12, "enabled", "mmap", "auto", False, 0, 0, 0.0
     )[0]
     assert custom_hardware_profile["type_k"] == "Q8_0"
     assert custom_hardware_profile["type_v"] == "Q4_0"
