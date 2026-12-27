@@ -124,11 +124,20 @@ def _session_prompt_generate_inputs() -> list[Any]:
     return inputs
 
 
+def _unload_session_resources(session: Any) -> None:
+    # Native sessions can release VRAM and reload on the next request while their
+    # workflow handle remains valid. A server-owned session is stopped on close.
+    if isinstance(session, LlamaCppSession):
+        session.unload_model()
+    else:
+        session.close()
+
+
 def _session_sequence_outputs(
     session: Any, results: list[Any], *, unload_after_sequence: bool
 ) -> io.NodeOutput:
     if unload_after_sequence:
-        session.close()
+        _unload_session_resources(session)
         results[-1].metrics["model_unloaded"] = True
         results[-1].metrics["session"]["unload_required"] = False
         results[-1].media_diagnostics["model_unloaded_after_response"] = True
@@ -717,7 +726,7 @@ class LlamaCppSessionGenerateNode(io.ComfyNode):
             request["model_profile"] = profile
         result = resolved_session.generate(**request)
         if bool(unwrap_required_scalar("session_unload", session_unload)):
-            resolved_session.close()
+            _unload_session_resources(resolved_session)
             result.metrics["model_unloaded"] = True
             result.metrics["session"]["unload_required"] = False
             result.media_diagnostics["model_unloaded_after_response"] = True
