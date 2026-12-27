@@ -136,7 +136,7 @@ def _comfy_generation_callbacks(max_tokens: int):
 
     def update_progress(current: int, total: int) -> None:
         if progress is not None:
-            progress.update_absolute(min(current, total), total)
+            progress.update_absolute(min(current, total), total=total)
 
     def check_interrupted() -> None:
         try:
