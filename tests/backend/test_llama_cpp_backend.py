@@ -2351,3 +2351,30 @@ def test_internal_mtp_supports_multimodal_target_with_projector(tmp_path):
     assert FakeLlama.instances[0].kwargs["mmproj_path"] == str(mmproj)
     assert result.metrics["speculative"]["mtp_provider"] == "internal"
     assert result.media_diagnostics["requested"]["image_count"] == 1
+
+
+def test_llama_0412_model_loading_and_moe_options_are_forwarded(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        load_mode="mmap",
+        lazy_mode="on",
+        cpu_moe=True,
+        n_cpu_moe=3,
+        moe_cache_size=64 * 1024 * 1024,
+        moe_cache_cpu_share=0.25,
+        bindings=make_bindings(),
+    )
+
+    kwargs = FakeLlama.instances[0].kwargs
+    assert kwargs["load_mode"] == 1
+    assert kwargs["lazy_mode"] == 2
+    assert kwargs["cpu_moe"] is True
+    assert kwargs["n_cpu_moe"] == 3
+    assert kwargs["moe_cache_size"] == 64 * 1024 * 1024
+    assert kwargs["moe_cache_cpu_share"] == 0.25
+    assert "use_mmap" not in kwargs
