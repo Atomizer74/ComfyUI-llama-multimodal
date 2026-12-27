@@ -2324,8 +2324,12 @@ def test_generation_error_releases_model_without_closing_session_handle(tmp_path
 def test_generation_remains_non_streaming_without_interrupt_callback(tmp_path):
     model, _ = gguf_files(tmp_path)
     result = run_chat(
-        model_path=str(model), system="", prompt="hello",
-        media=normalize_media(), max_tokens=16, bindings=make_bindings(),
+        model_path=str(model),
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        max_tokens=16,
+        bindings=make_bindings(),
     )
     assert result.response == "done"
     assert FakeLlama.instances[0].completion_kwargs["stream"] is False
@@ -2341,7 +2345,9 @@ def test_non_streaming_completion_aborts_when_interrupted(tmp_path):
         while not getattr(self, "aborted", False) and time.monotonic() < deadline:
             time.sleep(0.005)
         assert self.aborted is True
-        return {"choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]}
+        return {
+            "choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]
+        }
 
     FakeLlama.create_chat_completion = blocking_create
     checks = []
@@ -2349,14 +2355,20 @@ def test_non_streaming_completion_aborts_when_interrupted(tmp_path):
     def interrupt():
         checks.append(True)
         if len(checks) >= 2:
-            raise type("InterruptProcessingException", (BaseException,), {})("interrupted")
+            raise type("InterruptProcessingException", (BaseException,), {})(
+                "interrupted"
+            )
 
     try:
         with pytest.raises(BaseException, match="interrupted") as error:
             run_chat(
-                model_path=str(model), system="", prompt="hello",
-                media=normalize_media(), max_tokens=16,
-                bindings=make_bindings(), interrupt_callback=interrupt,
+                model_path=str(model),
+                system="",
+                prompt="hello",
+                media=normalize_media(),
+                max_tokens=16,
+                bindings=make_bindings(),
+                interrupt_callback=interrupt,
             )
     finally:
         FakeLlama.create_chat_completion = original_create
