@@ -884,9 +884,8 @@ class LlamaCppReasoningConfigNode(io.ComfyNode):
                     "preserve_thinking",
                     default=False,
                     tooltip=(
-                        "Preserve thinking/reasoning content in the chat history "
-                        "passed to the model."
-                        "Currently, Qwen3.5+ only and may not work."
+                        "Pass preserve_thinking=true to compatible model chat templates "
+                        "(including Qwen4) so reasoning can remain in subsequent turns."
                     ),
                 ),
             ],
