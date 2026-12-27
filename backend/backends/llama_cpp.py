@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from importlib import import_module
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock, Thread
 from typing import Any
 
 from ..core import BackendError, InputNormalizationError, MediaBundle
@@ -209,6 +209,12 @@ class _LlamaPublicAdapter:
         if self._before_completion is not None and not reuse_kv_cache:
             self._before_completion()
         return self._llama.create_chat_completion(**kwargs)
+
+    def abort(self) -> None:
+        abort = getattr(self._llama, "abort", None)
+        if not callable(abort):
+            raise BackendError("The installed llama-cpp-python backend does not expose Llama.abort().")
+        abort()
 
     def close(self) -> None:
         if self._close_callback is not None:
@@ -1809,6 +1815,43 @@ def _capture_media_diagnostics(
     }
 
 
+def _create_completion_with_interrupt(
+    llm: _LlamaPublicAdapter,
+    *,
+    interrupt_callback: Any | None,
+    completion_kwargs: dict[str, Any],
+    reuse_kv_cache: bool,
+) -> Any:
+    """Run ordinary non-streaming completion while monitoring interruption."""
+    if interrupt_callback is None:
+        return llm.create_chat_completion(reuse_kv_cache=reuse_kv_cache, **completion_kwargs)
+    stop_watcher = Event()
+    interruption: list[BaseException] = []
+
+    def watch_interruption() -> None:
+        while not stop_watcher.wait(0.05):
+            try:
+                interrupt_callback()
+            except BaseException as exc:
+                interruption.append(exc)
+                try:
+                    llm.abort()
+                except Exception:
+                    _LOGGER.exception("Failed to signal native llama.cpp abort.")
+                return
+
+    watcher = Thread(target=watch_interruption, name="llama-cpp-interrupt-watcher", daemon=True)
+    watcher.start()
+    try:
+        result = llm.create_chat_completion(reuse_kv_cache=reuse_kv_cache, **completion_kwargs)
+    finally:
+        stop_watcher.set()
+        watcher.join()
+    if interruption:
+        raise interruption[0]
+    return result
+
+
 def run_chat(
     *,
     model_path: str,
@@ -2102,84 +2145,17 @@ def run_chat(
                 custom_chat_template=custom_chat_template,
             )
             completion_kwargs.update(budget_arguments)
-            if progress_callback is not None or interrupt_callback is not None:
-                completion_kwargs["stream"] = True
-                stream = llm.create_chat_completion(
-                    reuse_kv_cache=reuse_kv_cache,
-                    **completion_kwargs,
+            completion = _create_completion_with_interrupt(
+                llm,
+                interrupt_callback=interrupt_callback,
+                completion_kwargs=completion_kwargs,
+                reuse_kv_cache=reuse_kv_cache,
+            )
+            if not isinstance(completion, dict):
+                raise BackendError(
+                    "llama-cpp-python returned a non-object response unexpectedly."
                 )
-                content_parts: list[str] = []
-                reasoning_parts: list[str] = []
-                usage: dict[str, Any] = {}
-                finish_reason = None
-                generated_tokens = 0
-                try:
-                    for chunk in stream:
-                        if interrupt_callback is not None:
-                            interrupt_callback()
-                        if not isinstance(chunk, dict):
-                            raise BackendError(
-                                "llama-cpp-python returned an invalid streaming chunk."
-                            )
-                        chunk_usage = chunk.get("usage")
-                        if isinstance(chunk_usage, dict):
-                            usage = chunk_usage
-                        choices = chunk.get("choices")
-                        if not isinstance(choices, list) or not choices:
-                            continue
-                        choice = choices[0]
-                        if not isinstance(choice, dict):
-                            continue
-                        delta = choice.get("delta")
-                        if isinstance(delta, dict):
-                            content_delta = delta.get("content")
-                            reasoning_delta = delta.get(
-                                "reasoning_content", delta.get("thinking")
-                            )
-                            if isinstance(content_delta, str) and content_delta:
-                                content_parts.append(content_delta)
-                            if isinstance(reasoning_delta, str) and reasoning_delta:
-                                reasoning_parts.append(reasoning_delta)
-                            if (isinstance(content_delta, str) and content_delta) or (
-                                isinstance(reasoning_delta, str) and reasoning_delta
-                            ):
-                                generated_tokens += 1
-                                if progress_callback is not None:
-                                    progress_callback(
-                                        min(generated_tokens, int(max_tokens)),
-                                        int(max_tokens),
-                                    )
-                        if choice.get("finish_reason") is not None:
-                            finish_reason = choice["finish_reason"]
-                finally:
-                    close_stream = getattr(stream, "close", None)
-                    if callable(close_stream):
-                        close_stream()
-                if interrupt_callback is not None:
-                    interrupt_callback()
-                raw = {
-                    "choices": [
-                        {
-                            "message": {
-                                "role": "assistant",
-                                "content": "".join(content_parts),
-                                "reasoning_content": "".join(reasoning_parts),
-                            },
-                            "finish_reason": finish_reason,
-                        }
-                    ],
-                    "usage": usage,
-                }
-            else:
-                completion = llm.create_chat_completion(
-                    reuse_kv_cache=reuse_kv_cache,
-                    **completion_kwargs,
-                )
-                if not isinstance(completion, dict):
-                    raise BackendError(
-                        "llama-cpp-python returned a non-object response unexpectedly."
-                    )
-                raw = completion
+            raw = completion
             generation_seconds = time.perf_counter() - generation_started
             if (
                 native_configuration is not None
