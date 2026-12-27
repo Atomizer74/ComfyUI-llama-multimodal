@@ -874,7 +874,12 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "main_gpu",
         "n_threads",
         "flash_attention",
-        "use_mmap",
+        "load_mode",
+        "lazy_mode",
+        "cpu_moe",
+        "n_cpu_moe",
+        "moe_cache_size",
+        "moe_cache_cpu_share",
     ]
     assert hardware_schema.inputs[0].options["default"] == "auto"
     assert hardware_schema.inputs[1].options["options"] == ["FP16", "Q8_0", "Q4_0"]
@@ -883,7 +888,8 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "OLLAMA_IMAGE_LIST_LLAMA_CPP_HARDWARE_RUNTIME_PROFILE"
     )
     manual_hardware_profile = hardware_class.execute(
-        "cpu", "FP16", "FP16", 3, 8, "disabled", False
+        "cpu", "FP16", "FP16", 3, 8, "disabled",
+        "none", "off", False, 0, 0, 0.0
     )[0]
     assert manual_hardware_profile == {
         "gpu_layers": "cpu",
@@ -892,10 +898,16 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "main_gpu": 3,
         "n_threads": 8,
         "flash_attention": "disabled",
-        "use_mmap": False,
+        "load_mode": "none",
+        "lazy_mode": "off",
+        "cpu_moe": False,
+        "n_cpu_moe": 0,
+        "moe_cache_size": 0,
+        "moe_cache_cpu_share": 0.0,
     }
     custom_hardware_profile = hardware_class.execute(
-        "auto", "Q8_0", "Q4_0", 1, 12, "enabled", False
+        "auto", "Q8_0", "Q4_0", 1, 12, "enabled",
+        "mmap", "auto", False, 0, 0, 0.0
     )[0]
     assert custom_hardware_profile["type_k"] == "Q8_0"
     assert custom_hardware_profile["type_v"] == "Q4_0"
@@ -1424,7 +1436,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     session_generate_class, session_generate_schema = registered[
         "LlamaCppMtmd_Generate"
     ]
-    assert session_generate_schema.is_input_list is True
+    assert session_generate_schema.is_input_list is False
     assert [field.name for field in session_generate_schema.inputs] == [
         "session",
         "system",
@@ -1830,7 +1842,12 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert captured_speculative_call["main_gpu"] == 0
     assert captured_speculative_call["n_threads"] == 0
     assert captured_speculative_call["flash_attention"] == "auto"
-    assert captured_speculative_call["use_mmap"] is True
+    assert captured_speculative_call["load_mode"] == "auto"
+    assert captured_speculative_call["lazy_mode"] == "auto"
+    assert captured_speculative_call["cpu_moe"] is False
+    assert captured_speculative_call["n_cpu_moe"] == 0
+    assert captured_speculative_call["moe_cache_size"] == 0
+    assert captured_speculative_call["moe_cache_cpu_share"] == 0.0
     assert captured_speculative_call["override_n_ubatch"] is False
     assert captured_speculative_call["override_image_min_tokens"] is False
     assert captured_speculative_call["override_image_max_tokens"] is False
@@ -2266,7 +2283,12 @@ def test_runtime_session_server_arguments_convert_profiles_without_native_api(
         "main_gpu": 2,
         "n_threads": 7,
         "flash_attention": "disabled",
-        "use_mmap": False,
+        "load_mode": "none",
+        "lazy_mode": "off",
+        "cpu_moe": False,
+        "n_cpu_moe": 0,
+        "moe_cache_size": 0,
+        "moe_cache_cpu_share": 0.0,
     }
     base_values = {
         "model_path": ["external/model-a.gguf"],
