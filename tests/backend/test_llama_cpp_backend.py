@@ -2387,7 +2387,9 @@ def test_native_session_unloads_model_after_comfyui_interrupt(tmp_path):
         self.completion_kwargs = kwargs
         while not getattr(self, "aborted", False):
             time.sleep(0.005)
-        return {"choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]}
+        return {
+            "choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]
+        }
 
     FakeLlama.create_chat_completion = blocking_create
     session = LlamaCppSession(
