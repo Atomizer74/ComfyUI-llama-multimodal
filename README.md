@@ -4,6 +4,8 @@
 
 [English](./README.md) | [한국어](./README.KO.md)
 
+> **Maintenance note:** This repository is a personal fork of [craftingmod/ComfyUI-llama-multimodal](https://github.com/craftingmod/ComfyUI-llama-multimodal). It is maintained with AI assistance under the repository owner's direction. AI-assisted contributions are reviewed and tested as part of the maintenance process; the original upstream project remains credited as the foundation. See the [AI-assisted llama.cpp modernization plan](./docs/agents/LLAMA_CPP_MODERNIZATION.md) for the current goals and development approach.
+
 LLM and multimodal nodes for ComfyUI.
 
 Pass images of different sizes, video, and audio to multimodal LLMs through `llama.cpp`, with control over model loading and generation settings. Limited support for `CLIP` and `Ollama` is also available.
