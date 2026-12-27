@@ -124,6 +124,34 @@ def _session_prompt_generate_inputs() -> list[Any]:
     return inputs
 
 
+def _comfy_generation_callbacks(max_tokens: int):
+    """Build ComfyUI interruption and progress hooks for native streaming."""
+    progress = None
+    try:
+        from comfy.utils import ProgressBar
+
+        progress = ProgressBar(max_tokens)
+    except (ImportError, AttributeError):
+        pass
+
+    def update_progress(current: int, total: int) -> None:
+        if progress is not None:
+            progress.update_absolute(min(current, total), total)
+
+    def check_interrupted() -> None:
+        try:
+            from comfy import model_management
+        except ImportError:
+            return
+        interrupt = getattr(
+            model_management, "throw_exception_if_processing_interrupted", None
+        )
+        if callable(interrupt):
+            interrupt()
+
+    return update_progress, check_interrupted
+
+
 def _unload_session_resources(session: Any) -> None:
     # Native sessions can release VRAM and reload on the next request while their
     # workflow handle remains valid. A server-owned session is stopped on close.
@@ -724,6 +752,12 @@ class LlamaCppSessionGenerateNode(io.ComfyNode):
         }
         if profile is not None:
             request["model_profile"] = profile
+        if isinstance(resolved_session, LlamaCppSession):
+            progress_callback, interrupt_callback = _comfy_generation_callbacks(
+                request["max_tokens"]
+            )
+            request["progress_callback"] = progress_callback
+            request["interrupt_callback"] = interrupt_callback
         result = resolved_session.generate(**request)
         if bool(unwrap_required_scalar("session_unload", session_unload)):
             _unload_session_resources(resolved_session)
