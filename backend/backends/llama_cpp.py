@@ -1860,6 +1860,9 @@ def _create_completion_with_interrupt(
         watcher.join()
     if interruption:
         raise interruption[0]
+    # A completion may finish before the watcher reaches its next 50 ms poll.
+    # Make one final main-thread check so an interrupt in that window is not lost.
+    interrupt_callback()
     return result
 
 
@@ -2013,6 +2016,10 @@ def run_chat(
     messages = _build_messages(
         system, prompt, media, media_before_prompt=media_before_prompt
     )
+    # Avoid loading a large native model when ComfyUI has already requested
+    # cancellation before this node reaches inference.
+    if interrupt_callback is not None:
+        interrupt_callback()
     native = bindings or _import_bindings()
     native_speculative_api = None
     if (
