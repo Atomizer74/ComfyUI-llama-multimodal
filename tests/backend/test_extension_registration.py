@@ -1182,7 +1182,6 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert [field.name for field in compact_schema.inputs] == [
         "model_path",
         "mmproj_path",
-        "model_shard_path",
         "model_profile",
         "hardware_profile",
         "reasoning",
@@ -2183,6 +2182,7 @@ def test_compact_model_shard_selection_is_optional_and_resolved(monkeypatch):
 
     schema = compact_module.LlamaCppProfiledGenerateNode.define_schema()
     input_names = [field.name for field in schema.inputs]
+    assert "model_shard_path" not in input_names
     assert input_names.index("video_with_audio") == input_names.index("video") + 1
 
 
