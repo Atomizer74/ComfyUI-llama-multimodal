@@ -166,8 +166,9 @@ def _offset_progress_callback(progress_callback: Any, offset: int, total: int):
 def _unload_session_resources(session: Any) -> None:
     # Native sessions can release VRAM and reload on the next request while their
     # workflow handle remains valid. A server-owned session is stopped on close.
-    if isinstance(session, LlamaCppSession):
-        session.unload_model()
+    unload_model = getattr(session, "unload_model", None)
+    if callable(unload_model):
+        unload_model()
     else:
         session.close()
 
