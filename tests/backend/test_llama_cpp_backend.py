@@ -632,7 +632,7 @@ def test_ngram_speculative_generation_failure_closes_target(tmp_path):
     model, _ = gguf_files(tmp_path)
     FakeLlama.generation_error = RuntimeError("generation failed")
 
-    with pytest.raises(BackendError, match="temporary generation failure"):
+    with pytest.raises(BackendError, match="generation failed"):
         run_chat(
             model_path=str(model),
             system="",
@@ -2252,7 +2252,7 @@ def test_generation_error_releases_model_without_closing_session_handle(tmp_path
     )
     FakeLlama.generation_error = RuntimeError("temporary generation failure")
 
-    with pytest.raises(BackendError, match="generation failed"):
+    with pytest.raises(BackendError, match="temporary generation failure"):
         session.generate(
             system="",
             prompt="first",
