@@ -2401,8 +2401,12 @@ def test_native_session_unloads_model_after_comfyui_interrupt(tmp_path):
     class InterruptProcessingException(BaseException):
         pass
 
+    checks = []
+
     def interrupt():
-        raise InterruptProcessingException("ComfyUI requested cancellation")
+        checks.append(True)
+        if len(checks) >= 2:
+            raise InterruptProcessingException("ComfyUI requested cancellation")
 
     try:
         with pytest.raises(InterruptProcessingException):
