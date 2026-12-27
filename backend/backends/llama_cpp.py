@@ -1352,6 +1352,7 @@ def _install_text_template_handler(
         if (
             "enable_thinking" in template
             or "force_reasoning" in template
+            or "preserve_thinking" in template
             or custom_chat_template
         ):
             raise BackendError(
