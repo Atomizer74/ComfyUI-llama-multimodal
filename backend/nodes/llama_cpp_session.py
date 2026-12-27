@@ -152,6 +152,13 @@ def _comfy_generation_callbacks(max_tokens: int):
     return update_progress, check_interrupted
 
 
+def _offset_progress_callback(progress_callback: Any, offset: int, total: int):
+    def update(current: int, _request_total: int) -> None:
+        progress_callback(offset + current, total)
+
+    return update
+
+
 def _unload_session_resources(session: Any) -> None:
     # Native sessions can release VRAM and reload on the next request while their
     # workflow handle remains valid. A server-owned session is stopped on close.
@@ -884,9 +891,8 @@ class LlamaCppSessionSequentialGenerateNode(io.ComfyNode):
             }
             if progress_callback is not None:
                 offset = index * common_request["max_tokens"]
-                request["progress_callback"] = (
-                    lambda current, _total, offset=offset, total=total_tokens:
-                    progress_callback(offset + current, total)
+                request["progress_callback"] = _offset_progress_callback(
+                    progress_callback, offset, total_tokens
                 )
                 request["interrupt_callback"] = interrupt_callback
             results.append(resolved_session.generate(**request))
