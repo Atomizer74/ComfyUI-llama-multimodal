@@ -76,7 +76,11 @@ def _session_generate_inputs() -> list[Any]:
             default=False,
             label_on="Unload",
             label_off="Keep",
-            tooltip="Unload the session after generation completes.",
+            tooltip=(
+                "Native sessions release the model but keep the handle reusable; "
+                "the next request reloads it. Server-backed sessions close their "
+                "server connection."
+            ),
         ),
         LlamaCppModelProfileType.Input(
             "model_profile",
