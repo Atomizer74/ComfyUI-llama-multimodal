@@ -2309,9 +2309,7 @@ def test_streaming_completion_propagates_interruption_and_closes_stream(tmp_path
     def interrupt():
         checks.append(True)
         if len(checks) == 2:
-            raise type("InterruptProcessingException", (Exception,), {})(
-                "interrupted"
-            )
+            raise type("InterruptProcessingException", (Exception,), {})("interrupted")
 
     with pytest.raises(Exception, match="interrupted") as error:
         run_chat(
