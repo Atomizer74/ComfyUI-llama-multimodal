@@ -131,12 +131,15 @@ def _session_prompt_generate_inputs() -> list[Any]:
 
 def _comfy_interrupt_callback():
     """Raise ComfyUI's interruption exception when the current job is stopped."""
+
     def check_interrupted() -> None:
         try:
             from comfy import model_management
         except ImportError:
             return
-        interrupt = getattr(model_management, "throw_exception_if_processing_interrupted", None)
+        interrupt = getattr(
+            model_management, "throw_exception_if_processing_interrupted", None
+        )
         if callable(interrupt):
             interrupt()
 
