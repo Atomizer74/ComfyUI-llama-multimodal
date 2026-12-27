@@ -729,7 +729,7 @@ class LlamaCppHardwareRuntimeProfileNode(io.ComfyNode):
             display_name="[llama.cpp] Hardware Runtime Profile",
             category=PROFILE_CATEGORY,
             description=(
-                "Bundles K/V cache type, offload, CPU, attention, and mmap settings."
+                "Bundles K/V cache, GPU/CPU offload, MoE cache, attention, and loading settings."
             ),
             inputs=[
                 io.Combo.Input(
@@ -768,7 +768,14 @@ class LlamaCppHardwareRuntimeProfileNode(io.ComfyNode):
                 ),
                 io.Combo.Input(
                     "load_mode",
-                    options=["auto", "mmap", "none", "mlock", "mmap_mlock", "direct_io"],
+                    options=[
+                        "auto",
+                        "mmap",
+                        "none",
+                        "mlock",
+                        "mmap_mlock",
+                        "direct_io",
+                    ],
                     default="auto",
                     advanced=True,
                     tooltip="llama.cpp model loading strategy; replaces removed use_mmap.",
@@ -778,10 +785,20 @@ class LlamaCppHardwareRuntimeProfileNode(io.ComfyNode):
                     options=["off", "auto", "on"],
                     default="auto",
                     advanced=True,
-                    tooltip="Lazy tensor loading; enabled modes require a compatible mmap load mode.",
+                    tooltip=(
+                        "Lazy tensor loading; enabled modes require a compatible "
+                        "mmap load mode."
+                    ),
                 ),
                 io.Boolean.Input("cpu_moe", default=False, advanced=True),
-                io.Int.Input("n_cpu_moe", default=0, min=0, max=512, step=1, advanced=True),
+                io.Int.Input(
+                    "n_cpu_moe",
+                    default=0,
+                    min=0,
+                    max=512,
+                    step=1,
+                    advanced=True,
+                ),
                 io.Int.Input(
                     "moe_cache_size",
                     default=0,
