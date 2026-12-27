@@ -1012,8 +1012,9 @@ class LlamaCppSessionPromptSequentialGenerateNode(io.ComfyNode):
             if progress_callback is not None:
                 offset = index * common_request["max_tokens"]
                 request["progress_callback"] = (
-                    lambda current, _total, offset=offset, total=total_tokens:
-                    progress_callback(offset + current, total)
+                    lambda current, _total, offset=offset, total=total_tokens: (
+                        progress_callback(offset + current, total)
+                    )
                 )
                 request["interrupt_callback"] = interrupt_callback
             results.append(resolved_session.generate(**request))
