@@ -850,7 +850,7 @@ def _normalize_native_speculative(
             )
         return None
 
-    if has_media and provider == "off":
+    if has_media and provider == "off" and spec_type != "draft-mtp":
         raise InputNormalizationError(
             "DFlash and DSpark are currently restricted to text-only generation "
             "in this node; disconnect IMAGE, AUDIO, and VIDEO inputs."
