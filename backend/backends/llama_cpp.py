@@ -1053,7 +1053,9 @@ def _resolve_model_shards(value: Any) -> tuple[str, ...]:
     if value is None:
         return ()
     if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
-        raise InputNormalizationError("model_shards must be a list or tuple of GGUF paths.")
+        raise InputNormalizationError(
+            "model_shards must be a list or tuple of GGUF paths."
+        )
 
     resolved: list[str] = []
     seen: set[str] = set()
@@ -1062,9 +1064,7 @@ def _resolve_model_shards(value: Any) -> tuple[str, ...]:
             raise InputNormalizationError(
                 f"model_shards[{index}] must be a non-empty GGUF file path."
             )
-        path = _resolve_file(
-            str(item), label=f"model_shards[{index}]", required=True
-        )
+        path = _resolve_file(str(item), label=f"model_shards[{index}]", required=True)
         assert path is not None
         if path in seen:
             raise InputNormalizationError(

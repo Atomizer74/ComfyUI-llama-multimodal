@@ -65,9 +65,7 @@ def _model_shard_options() -> list[str]:
 
 
 def _resolve_model_shard_selection(value: Any) -> tuple[str, ...]:
-    selection = unwrap_optional_scalar(
-        "model_shard_path", value, NO_MMPROJ_OPTION
-    )
+    selection = unwrap_optional_scalar("model_shard_path", value, NO_MMPROJ_OPTION)
     if not isinstance(selection, str):
         raise InputNormalizationError("model_shard_path must be a GGUF selection.")
     path = _resolve_gguf_selection(

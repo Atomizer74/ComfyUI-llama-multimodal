@@ -1182,6 +1182,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert [field.name for field in compact_schema.inputs] == [
         "model_path",
         "mmproj_path",
+        "model_shard_path",
         "model_profile",
         "hardware_profile",
         "reasoning",
@@ -1229,6 +1230,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert [field.name for field in create_session_schema.inputs] == [
         "model_path",
         "mmproj_path",
+        "model_shard_path",
         "model_profile",
         "custom_handler",
         "custom_chat_template",
