@@ -100,7 +100,11 @@ class FakeLlama:
             self.chat_handler = None
         type(self).instances.append(self)
 
+    def abort(self):
+        self.aborted = True
+
     def create_chat_completion(self, **kwargs):
+        self.aborted = False
         self.completion_kwargs = kwargs
         self.completion_kwargs_history.append(kwargs)
         if type(self).generation_error is not None:
@@ -2316,49 +2320,49 @@ def test_generation_error_releases_model_without_closing_session_handle(tmp_path
     session.close()
 
 
-def test_streaming_completion_collects_reasoning_and_reports_progress(tmp_path):
+def test_generation_remains_non_streaming_without_interrupt_callback(tmp_path):
     model, _ = gguf_files(tmp_path)
-    progress = []
-
     result = run_chat(
-        model_path=str(model),
-        system="",
-        prompt="hello",
-        media=normalize_media(),
-        max_tokens=16,
-        bindings=make_bindings(),
-        progress_callback=lambda current, total: progress.append((current, total)),
+        model_path=str(model), system="", prompt="hello",
+        media=normalize_media(), max_tokens=16, bindings=make_bindings(),
     )
-
     assert result.response == "hello"
-    assert result.thinking == "thinking"
-    assert result.raw["choices"][0]["finish_reason"] == "stop"
-    assert result.raw["usage"]["completion_tokens"] == 2
-    assert progress == [(1, 16), (2, 16)]
-    assert FakeLlama.instances[0].completion_kwargs["stream"] is True
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is False
 
 
-def test_streaming_completion_propagates_interruption_and_closes_stream(tmp_path):
+def test_non_streaming_completion_aborts_when_interrupted(tmp_path):
     model, _ = gguf_files(tmp_path)
+    original_create = FakeLlama.create_chat_completion
+
+    def blocking_create(self, **kwargs):
+        self.completion_kwargs = kwargs
+        deadline = time.monotonic() + 2
+        while not getattr(self, "aborted", False) and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert self.aborted is True
+        return {"choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]}
+
+    FakeLlama.create_chat_completion = blocking_create
     checks = []
 
     def interrupt():
         checks.append(True)
-        if len(checks) == 2:
+        if len(checks) >= 2:
             raise type("InterruptProcessingException", (Exception,), {})("interrupted")
 
-    with pytest.raises(Exception, match="interrupted") as error:
-        run_chat(
-            model_path=str(model),
-            system="",
-            prompt="hello",
-            media=normalize_media(),
-            max_tokens=16,
-            bindings=make_bindings(),
-            interrupt_callback=interrupt,
-        )
+    try:
+        with pytest.raises(Exception, match="interrupted") as error:
+            run_chat(
+                model_path=str(model), system="", prompt="hello",
+                media=normalize_media(), max_tokens=16,
+                bindings=make_bindings(), interrupt_callback=interrupt,
+            )
+    finally:
+        FakeLlama.create_chat_completion = original_create
 
     assert error.value.__class__.__name__ == "InterruptProcessingException"
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is False
+    assert FakeLlama.instances[0].aborted is True
     assert FakeLlama.instances[0].closed is True
 
 
