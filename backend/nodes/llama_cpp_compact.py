@@ -362,10 +362,10 @@ def normalize_compact_hardware_profile(value: Any) -> dict[str, Any]:
         )
     normalized["moe_cache_cpu_share"] = float(cache_share)
     if normalized["lazy_mode"] != "off" and normalized["load_mode"] not in {
-        "auto", "mmap", "mlock", "mmap_mlock"
+        "auto", "mmap", "mmap_mlock"
     }:
         raise InputNormalizationError(
-            "lazy_mode requires a load_mode that supports memory mapping."
+            "lazy_mode requires load_mode=auto, mmap, or mmap_mlock."
         )
     return normalized
 
