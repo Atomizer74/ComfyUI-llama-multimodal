@@ -2346,7 +2346,7 @@ def test_internal_mtp_supports_multimodal_target_with_projector(tmp_path):
     )
 
     assert FakeLlama.instances[0].kwargs["load_mtp"] is True
-    assert FakeLlama.instances[0].kwargs["chat_handler_kwargs"]["mmproj_path"] == str(mmproj)
+    assert FakeHandler.instances[0].kwargs["mmproj_path"] == str(mmproj)
     assert result.metrics["speculative"]["mtp_provider"] == "internal"
     assert result.media_diagnostics["requested"]["image_count"] == 1
 
