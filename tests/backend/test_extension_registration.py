@@ -2180,6 +2180,7 @@ def test_native_session_model_shard_selection_is_optional_and_resolved(monkeypat
     )
     assert with_shard["model_shards"] == ("/models/ple.gguf",)
 
+
 def test_compact_sequential_media_bundles_are_atomic_and_modality_ordered(monkeypatch):
     install_comfy_api_stub(monkeypatch)
     compact_module = importlib.import_module("backend.nodes.llama_cpp_compact")
