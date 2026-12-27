@@ -46,20 +46,20 @@ Maintenance and development are performed with AI assistance under the repositor
 - [ ] Test ordinary list mapping separately from ComfyUI loop nodes and third-party loop/combiner nodes.
 - [ ] Make session ownership and unload timing well-defined across loop iterations and branched workflow paths.
 
-### 4. Streaming, cancellation, and progress
+### 4. Cancellation and generation behavior
 
-- [ ] Use the native streaming completion interface when needed to surface incremental generation progress.
-- [ ] Check ComfyUI interruption requests during generation and stop promptly, releasing native resources cleanly.
-- [ ] Report progress using generated-token counts against the configured output-token budget, while handling early stop, cancellation, and missing usage data.
-- [ ] Avoid duplicate or misleading final progress events.
-- [ ] Keep streaming optional or transparently managed so ordinary non-streaming behavior remains reliable.
+- [ ] Use JamePeng's native `Llama.abort()` API to stop non-streaming generation when ComfyUI requests interruption.
+- [ ] Monitor ComfyUI interruption state without requiring streaming or adding per-token Python callbacks to normal inference.
+- [ ] Propagate ComfyUI's interruption exception after the native call unwinds, including its `BaseException`-based cancellation type.
+- [ ] Ensure cancellation releases the native model while keeping the workflow session handle reusable.
+- [ ] Keep streaming and progress reporting out of the default generation path; revisit only if incremental output becomes a real workflow requirement.
 
 ### 5. Jinja templates and reasoning
 
 - [ ] Verify native Jinja chat-template behavior with the JamePeng implementation and Qwen4 templates.
 - [ ] Ensure the existing Thinking / Reasoning Profile is the single source for reasoning mode, effort/strength, token budget, and preservation options.
 - [ ] Pass supported template arguments using the names expected by each model's template; do not blindly send aliases to every handler.
-- [ ] Correctly collect and separate reasoning and user-facing response content across non-streaming and streaming response shapes.
+- [ ] Correctly collect and separate reasoning and user-facing response content from the non-streaming response shape.
 - [ ] Preserve model-specific output formats where requested. A general response parser may be considered later, but model-specific parsing helpers should not be destabilized as part of the initial backend work.
 
 ### 6. Speculative decoding and multimodal support
@@ -86,6 +86,12 @@ target-model sidecars such as a separate Qwen4 PLE table. It remains distinct fr
 model GGUF, automatically discovered numbered model splits, multimodal projector
 (`mmproj_path`), and external MTP draft GGUF. The deprecated Compact Generate nodes do not
 expose this loading option, and the separate runtime-server path is unchanged.
+
+For native Generate, cancellation uses JamePeng's `Llama.abort()` API while the normal
+non-streaming completion call is active. A lightweight watcher polls ComfyUI's interrupt
+state and signals native abort; after inference unwinds, the original ComfyUI interruption
+exception is propagated. The session catches BaseException-based cancellation to release
+the loaded native model while preserving the reusable workflow session handle.
 
 ## Current validation boundary
 
