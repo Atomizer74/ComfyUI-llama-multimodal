@@ -330,7 +330,12 @@ def normalize_compact_hardware_profile(value: Any) -> dict[str, Any]:
             "hardware_profile.flash_attention must be auto, enabled, or disabled."
         )
     if normalized["load_mode"] not in {
-        "auto", "none", "mmap", "mlock", "mmap_mlock", "direct_io"
+        "auto",
+        "none",
+        "mmap",
+        "mlock",
+        "mmap_mlock",
+        "direct_io",
     }:
         raise InputNormalizationError(
             "hardware_profile.load_mode must be auto, none, mmap, mlock, "
@@ -345,7 +350,9 @@ def normalize_compact_hardware_profile(value: Any) -> dict[str, Any]:
     for name, maximum in (("n_cpu_moe", 512), ("moe_cache_size", 1_048_576)):
         candidate = normalized[name]
         if isinstance(candidate, bool) or not isinstance(candidate, int):
-            raise InputNormalizationError(f"hardware_profile.{name} must be an integer.")
+            raise InputNormalizationError(
+                f"hardware_profile.{name} must be an integer."
+            )
         if not 0 <= candidate <= maximum:
             raise InputNormalizationError(
                 f"hardware_profile.{name} must be between 0 and {maximum}."
@@ -362,7 +369,9 @@ def normalize_compact_hardware_profile(value: Any) -> dict[str, Any]:
         )
     normalized["moe_cache_cpu_share"] = float(cache_share)
     if normalized["lazy_mode"] != "off" and normalized["load_mode"] not in {
-        "auto", "mmap", "mmap_mlock"
+        "auto",
+        "mmap",
+        "mmap_mlock",
     }:
         raise InputNormalizationError(
             "lazy_mode requires load_mode=auto, mmap, or mmap_mlock."
