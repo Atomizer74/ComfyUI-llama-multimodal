@@ -2378,3 +2378,35 @@ def test_llama_0412_model_loading_and_moe_options_are_forwarded(tmp_path):
     assert kwargs["moe_cache_size"] == 64 * 1024 * 1024
     assert kwargs["moe_cache_cpu_share"] == 0.25
     assert "use_mmap" not in kwargs
+
+
+def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    FakeLlama.metadata = {"tokenizer.chat_template": "{{ enable_thinking }}"}
+    configured_formatters = []
+
+    def to_handler(formatter):
+        configured_formatters.append(formatter)
+        return formatter
+
+    run_chat(
+        model_path=str(model),
+        system="",
+        prompt="continue the conversation",
+        media=normalize_media(),
+        thinking=True,
+        reasoning_strength="high",
+        preserve_thinking=True,
+        bindings=make_bindings(
+            jinja_formatter_class=FakeJinjaFormatter,
+            chat_formatter_to_handler=to_handler,
+        ),
+    )
+
+    configured_formatters[0](messages=[])
+    formatter = FakeJinjaFormatter.instances[0]
+    assert formatter.call_kwargs["enable_thinking"] is True
+    assert formatter.call_kwargs["force_reasoning"] is True
+    assert formatter.call_kwargs["preserve_thinking"] is True
+    assert formatter.call_kwargs["reasoning_effort"] == "high"
+    assert formatter.call_kwargs["reasoning_strength"] == "high"
