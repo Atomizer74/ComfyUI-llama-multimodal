@@ -625,7 +625,7 @@ class LlamaCppSession:
             lazy_mode=str(configuration.get("lazy_mode", "auto")),
             cpu_moe=bool(configuration.get("cpu_moe", False)),
             n_cpu_moe=int(configuration.get("n_cpu_moe", 0)),
-            moe_cache_size=int(configuration.get("moe_cache_size", 0)) * 1024 * 1024,
+            moe_cache_size=int(configuration.get("moe_cache_size", 0)),
             moe_cache_cpu_share=float(configuration.get("moe_cache_cpu_share", 0.0)),
             type_k=str(configuration.get("type_k", "FP16")),
             type_v=str(configuration.get("type_v", "FP16")),
