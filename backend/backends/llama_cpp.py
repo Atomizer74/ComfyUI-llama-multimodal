@@ -1444,6 +1444,11 @@ def _native_model_kwargs(
             native_speculative_api,
             native_configuration,
         )
+        if native_configuration["mtp_provider"] == "internal":
+            # JamePeng's built-in MTP path requires the target model's NextN
+            # tensors to be loaded explicitly; the SpecConfig selects MTP but
+            # does not itself load those tensors.
+            model_kwargs["load_mtp"] = True
         if native_configuration["mtp_provider"] != "off":
             model_kwargs["n_seq_max"] = 1
     elif ngram_configuration["speculative_mode"] == "ngram":
@@ -1769,6 +1774,8 @@ def run_chat(
     custom_chat_template: str = "",
     reuse_kv_cache: bool = False,
     media_before_prompt: bool = False,
+    progress_callback: Any = None,
+    interrupt_callback: Any = None,
 ) -> LlamaCppResult:
     if not isinstance(reuse_kv_cache, bool):
         raise InputNormalizationError("reuse_kv_cache must be a boolean.")
@@ -1995,16 +2002,86 @@ def run_chat(
                 custom_chat_template=custom_chat_template,
             )
             completion_kwargs.update(budget_arguments)
-            completion = llm.create_chat_completion(
-                reuse_kv_cache=reuse_kv_cache,
-                **completion_kwargs,
-            )
-            generation_seconds = time.perf_counter() - generation_started
-            if not isinstance(completion, dict):
-                raise BackendError(
-                    "llama-cpp-python returned a streaming or non-object response unexpectedly."
+            if progress_callback is not None or interrupt_callback is not None:
+                completion_kwargs["stream"] = True
+                stream = llm.create_chat_completion(
+                    reuse_kv_cache=reuse_kv_cache,
+                    **completion_kwargs,
                 )
-            raw = completion
+                content_parts: list[str] = []
+                reasoning_parts: list[str] = []
+                usage: dict[str, Any] = {}
+                finish_reason = None
+                generated_tokens = 0
+                try:
+                    for chunk in stream:
+                        if interrupt_callback is not None:
+                            interrupt_callback()
+                        if not isinstance(chunk, dict):
+                            raise BackendError(
+                                "llama-cpp-python returned an invalid streaming chunk."
+                            )
+                        chunk_usage = chunk.get("usage")
+                        if isinstance(chunk_usage, dict):
+                            usage = chunk_usage
+                        choices = chunk.get("choices")
+                        if not isinstance(choices, list) or not choices:
+                            continue
+                        choice = choices[0]
+                        if not isinstance(choice, dict):
+                            continue
+                        delta = choice.get("delta")
+                        if isinstance(delta, dict):
+                            content_delta = delta.get("content")
+                            reasoning_delta = delta.get(
+                                "reasoning_content", delta.get("thinking")
+                            )
+                            if isinstance(content_delta, str) and content_delta:
+                                content_parts.append(content_delta)
+                            if isinstance(reasoning_delta, str) and reasoning_delta:
+                                reasoning_parts.append(reasoning_delta)
+                            if (
+                                (isinstance(content_delta, str) and content_delta)
+                                or (isinstance(reasoning_delta, str) and reasoning_delta)
+                            ):
+                                generated_tokens += 1
+                                if progress_callback is not None:
+                                    progress_callback(
+                                        min(generated_tokens, int(max_tokens)),
+                                        int(max_tokens),
+                                    )
+                        if choice.get("finish_reason") is not None:
+                            finish_reason = choice["finish_reason"]
+                finally:
+                    close_stream = getattr(stream, "close", None)
+                    if callable(close_stream):
+                        close_stream()
+                if interrupt_callback is not None:
+                    interrupt_callback()
+                raw = {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "".join(content_parts),
+                                "reasoning_content": "".join(reasoning_parts),
+                            },
+                            "finish_reason": finish_reason,
+                        }
+                    ],
+                    "usage": usage,
+                }
+            else:
+                completion = llm.create_chat_completion(
+                    reuse_kv_cache=reuse_kv_cache,
+                    **completion_kwargs,
+                )
+                if not isinstance(completion, dict):
+                    raise BackendError(
+                        "llama-cpp-python returned a non-object response unexpectedly."
+                    )
+                raw = completion
+            generation_seconds = time.perf_counter() - generation_started
             if (
                 native_configuration is not None
                 or ngram_configuration["speculative_mode"] == "ngram"
@@ -2090,7 +2167,10 @@ def run_chat(
             cleanup_seconds = time.perf_counter() - cleanup_started
 
     if execution_error is not None:
-        if isinstance(execution_error, (BackendError, InputNormalizationError)):
+        if (
+            isinstance(execution_error, (BackendError, InputNormalizationError))
+            or execution_error.__class__.__name__ == "InterruptProcessingException"
+        ):
             raise execution_error
         raise BackendError(
             f"llama-cpp-python inference failed: {execution_error}"
