@@ -916,6 +916,7 @@ def test_qwen35_internal_mtp_passes_none_and_validates_embedded_nextn(tmp_path):
     assert config.kwargs["draft_model_path"] is None
     assert config.kwargs["spec_type"] == "draft-mtp"
     assert FakeLlama.instances[0].kwargs["speculative"] is config
+    assert FakeLlama.instances[0].kwargs["load_mtp"] is True
     assert result.metrics["speculative"]["mtp_provider"] == "internal"
     assert result.metrics["speculative"]["draft_model"] is None
     assert result.metrics["speculative"]["n_layer_nextn"] == 2
@@ -1039,7 +1040,6 @@ def test_spec_type_none_runs_target_only_even_with_a_stale_draft_selection(tmp_p
     [
         ("draft-dflash", "off"),
         ("draft-dspark", "off"),
-        ("draft-mtp", "internal"),
     ],
 )
 def test_native_speculative_rejects_media_before_loading(
@@ -2326,3 +2326,28 @@ def test_streaming_completion_propagates_interruption_and_closes_stream(tmp_path
 
     assert error.value.__class__.__name__ == "InterruptProcessingException"
     assert FakeLlama.instances[0].closed is True
+
+
+def test_internal_mtp_supports_multimodal_target_with_projector(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+    FakeLlama.nextn_layers = 2
+
+    result = run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="generic",
+        system="",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        gpu_layers="all",
+        spec_type="draft-mtp",
+        mtp_provider="internal",
+        spec_n_max=2,
+        bindings=make_bindings(generic=FakeHandler),
+        speculative_api=make_speculative_api(),
+    )
+
+    assert FakeLlama.instances[0].kwargs["load_mtp"] is True
+    assert FakeLlama.instances[0].kwargs["mmproj_path"] == str(mmproj)
+    assert result.metrics["speculative"]["mtp_provider"] == "internal"
+    assert result.media_diagnostics["requested"]["image_count"] == 1
