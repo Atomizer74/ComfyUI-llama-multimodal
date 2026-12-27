@@ -153,7 +153,12 @@ _BASE_HARDWARE_PROFILE: dict[str, Any] = {
     "main_gpu": 0,
     "n_threads": 0,
     "flash_attention": "auto",
-    "use_mmap": True,
+    "load_mode": "auto",
+    "lazy_mode": "auto",
+    "cpu_moe": False,
+    "n_cpu_moe": 0,
+    "moe_cache_size": 0,
+    "moe_cache_cpu_share": 0.0,
     "type_k": "FP16",
     "type_v": "FP16",
 }
@@ -324,8 +329,44 @@ def normalize_compact_hardware_profile(value: Any) -> dict[str, Any]:
         raise InputNormalizationError(
             "hardware_profile.flash_attention must be auto, enabled, or disabled."
         )
-    if not isinstance(normalized["use_mmap"], bool):
-        raise InputNormalizationError("hardware_profile.use_mmap must be a boolean.")
+    if normalized["load_mode"] not in {
+        "auto", "none", "mmap", "mlock", "mmap_mlock", "direct_io"
+    }:
+        raise InputNormalizationError(
+            "hardware_profile.load_mode must be auto, none, mmap, mlock, "
+            "mmap_mlock, or direct_io."
+        )
+    if normalized["lazy_mode"] not in {"off", "auto", "on"}:
+        raise InputNormalizationError(
+            "hardware_profile.lazy_mode must be off, auto, or on."
+        )
+    if not isinstance(normalized["cpu_moe"], bool):
+        raise InputNormalizationError("hardware_profile.cpu_moe must be a boolean.")
+    for name, maximum in (("n_cpu_moe", 512), ("moe_cache_size", 1_048_576)):
+        candidate = normalized[name]
+        if isinstance(candidate, bool) or not isinstance(candidate, int):
+            raise InputNormalizationError(f"hardware_profile.{name} must be an integer.")
+        if not 0 <= candidate <= maximum:
+            raise InputNormalizationError(
+                f"hardware_profile.{name} must be between 0 and {maximum}."
+            )
+    cache_share = normalized["moe_cache_cpu_share"]
+    if (
+        isinstance(cache_share, bool)
+        or not isinstance(cache_share, (int, float))
+        or not math.isfinite(float(cache_share))
+        or not 0.0 <= float(cache_share) <= 1.0
+    ):
+        raise InputNormalizationError(
+            "hardware_profile.moe_cache_cpu_share must be between 0 and 1."
+        )
+    normalized["moe_cache_cpu_share"] = float(cache_share)
+    if normalized["lazy_mode"] != "off" and normalized["load_mode"] not in {
+        "auto", "mmap", "mlock", "mmap_mlock"
+    }:
+        raise InputNormalizationError(
+            "lazy_mode requires a load_mode that supports memory mapping."
+        )
     return normalized
 
 
@@ -725,7 +766,39 @@ class LlamaCppHardwareRuntimeProfileNode(io.ComfyNode):
                     default="auto",
                     advanced=True,
                 ),
-                io.Boolean.Input("use_mmap", default=True, advanced=True),
+                io.Combo.Input(
+                    "load_mode",
+                    options=["auto", "mmap", "none", "mlock", "mmap_mlock", "direct_io"],
+                    default="auto",
+                    advanced=True,
+                    tooltip="llama.cpp model loading strategy; replaces removed use_mmap.",
+                ),
+                io.Combo.Input(
+                    "lazy_mode",
+                    options=["off", "auto", "on"],
+                    default="auto",
+                    advanced=True,
+                    tooltip="Lazy tensor loading; enabled modes require a compatible mmap load mode.",
+                ),
+                io.Boolean.Input("cpu_moe", default=False, advanced=True),
+                io.Int.Input("n_cpu_moe", default=0, min=0, max=512, step=1, advanced=True),
+                io.Int.Input(
+                    "moe_cache_size",
+                    default=0,
+                    min=0,
+                    max=1_048_576,
+                    step=1,
+                    advanced=True,
+                    tooltip="Experimental MoE expert device cache size in MiB; 0 disables it.",
+                ),
+                io.Float.Input(
+                    "moe_cache_cpu_share",
+                    default=0.0,
+                    min=0.0,
+                    max=1.0,
+                    step=0.01,
+                    advanced=True,
+                ),
             ],
             outputs=[
                 LlamaCppHardwareRuntimeProfileType.Output(
@@ -743,7 +816,12 @@ class LlamaCppHardwareRuntimeProfileNode(io.ComfyNode):
         main_gpu: int,
         n_threads: int,
         flash_attention: str,
-        use_mmap: bool,
+        load_mode: str,
+        lazy_mode: str,
+        cpu_moe: bool,
+        n_cpu_moe: int,
+        moe_cache_size: int,
+        moe_cache_cpu_share: float,
     ) -> io.NodeOutput:
         value = {
             "gpu_layers": gpu_layers,
@@ -752,7 +830,12 @@ class LlamaCppHardwareRuntimeProfileNode(io.ComfyNode):
             "main_gpu": main_gpu,
             "n_threads": n_threads,
             "flash_attention": flash_attention,
-            "use_mmap": use_mmap,
+            "load_mode": load_mode,
+            "lazy_mode": lazy_mode,
+            "cpu_moe": cpu_moe,
+            "n_cpu_moe": n_cpu_moe,
+            "moe_cache_size": moe_cache_size,
+            "moe_cache_cpu_share": moe_cache_cpu_share,
         }
         return io.NodeOutput(normalize_compact_hardware_profile(value))
 
