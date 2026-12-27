@@ -1261,8 +1261,9 @@ def _create_handler(
     verbose: bool,
     thinking: bool | None,
     reasoning_strength: str | None,
-    image_min_tokens: int | None,
-    image_max_tokens: int | None,
+    preserve_thinking: bool = False,
+    image_min_tokens: int | None = None,
+    image_max_tokens: int | None = None,
     custom_chat_template: str = "",
 ) -> Any | None:
     if handler == "auto":
@@ -1294,13 +1295,22 @@ def _create_handler(
         handler_kwargs["enable_thinking"] = thinking
     elif handler == "qwen3_vl" and thinking is not None:
         handler_kwargs["force_reasoning"] = thinking
-    elif thinking is not None or reasoning_strength is not None:
+    elif (
+        thinking is not None
+        or reasoning_strength is not None
+        or preserve_thinking
+    ):
         handler_kwargs["extra_template_arguments"] = {
             "enable_thinking": bool(thinking),
             "force_reasoning": bool(thinking),
         }
+        if preserve_thinking:
+            handler_kwargs["extra_template_arguments"]["preserve_thinking"] = True
         if reasoning_strength is not None:
             handler_kwargs["extra_template_arguments"]["reasoning_strength"] = (
+                reasoning_strength
+            )
+            handler_kwargs["extra_template_arguments"]["reasoning_effort"] = (
                 reasoning_strength
             )
     if handler == "generic":
@@ -1314,9 +1324,15 @@ def _install_text_template_handler(
     *,
     thinking: bool | None,
     reasoning_strength: str | None,
+    preserve_thinking: bool = False,
     custom_chat_template: str = "",
 ) -> bool:
-    if thinking is None and reasoning_strength is None and not custom_chat_template:
+    if (
+        thinking is None
+        and reasoning_strength is None
+        and not preserve_thinking
+        and not custom_chat_template
+    ):
         if llm.chat_handler is not None:
             llm.chat_handler = None
         return False
@@ -1370,8 +1386,11 @@ def _install_text_template_handler(
         "enable_thinking": bool(thinking),
         "force_reasoning": bool(thinking),
     }
+    if preserve_thinking:
+        template_arguments["preserve_thinking"] = True
     if reasoning_strength is not None:
         template_arguments["reasoning_strength"] = reasoning_strength
+        template_arguments["reasoning_effort"] = reasoning_strength
     configured_formatter = partial(formatter, **template_arguments)
     llm.chat_handler = to_handler(configured_formatter)
     return True
