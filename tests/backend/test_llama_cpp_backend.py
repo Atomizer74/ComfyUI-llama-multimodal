@@ -2349,10 +2349,10 @@ def test_non_streaming_completion_aborts_when_interrupted(tmp_path):
     def interrupt():
         checks.append(True)
         if len(checks) >= 2:
-            raise type("InterruptProcessingException", (Exception,), {})("interrupted")
+            raise type("InterruptProcessingException", (BaseException,), {})("interrupted")
 
     try:
-        with pytest.raises(Exception, match="interrupted") as error:
+        with pytest.raises(BaseException, match="interrupted") as error:
             run_chat(
                 model_path=str(model), system="", prompt="hello",
                 media=normalize_media(), max_tokens=16,
@@ -2365,6 +2365,61 @@ def test_non_streaming_completion_aborts_when_interrupted(tmp_path):
     assert FakeLlama.instances[0].completion_kwargs["stream"] is False
     assert FakeLlama.instances[0].aborted is True
     assert FakeLlama.instances[0].closed is True
+
+
+def test_native_session_unloads_model_after_comfyui_interrupt(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    original_create = FakeLlama.create_chat_completion
+
+    def blocking_create(self, **kwargs):
+        self.completion_kwargs = kwargs
+        while not getattr(self, "aborted", False):
+            time.sleep(0.005)
+        return {"choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]}
+
+    FakeLlama.create_chat_completion = blocking_create
+    session = LlamaCppSession(
+        model_path=str(model),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+
+    class InterruptProcessingException(BaseException):
+        pass
+
+    def interrupt():
+        raise InterruptProcessingException("ComfyUI requested cancellation")
+
+    try:
+        with pytest.raises(InterruptProcessingException):
+            session.generate(
+                system="",
+                prompt="cancel this generation",
+                media=normalize_media(),
+                max_tokens=16,
+                seed=-1,
+                stop="",
+                interrupt_callback=interrupt,
+            )
+    finally:
+        FakeLlama.create_chat_completion = original_create
+
+    assert session.closed is False
+    assert FakeLlama.instances[0].aborted is True
+    assert FakeLlama.instances[0].closed is True
+
+    result = session.generate(
+        system="",
+        prompt="retry after cancellation",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+    assert result.response == "done"
+    assert len(FakeLlama.instances) == 2
+    assert result.metrics["session"]["model_reused"] is False
+    session.close()
 
 
 def test_internal_mtp_supports_multimodal_target_with_projector(tmp_path):
