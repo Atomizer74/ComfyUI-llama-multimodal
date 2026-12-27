@@ -345,9 +345,9 @@ class LlamaCppSession:
         except InputNormalizationError:
             # Invalid request inputs do not touch the retained native model.
             raise
-        except Exception:
-            # A failed native request must not leave a partially-used context behind,
-            # but it must not permanently invalidate the workflow's session handle.
+        except BaseException:
+            # Exceptions and ComfyUI's BaseException-based interruption signal must
+            # release native resources without permanently invalidating the handle.
             self.unload_model()
             raise
         self._execution_count += 1
