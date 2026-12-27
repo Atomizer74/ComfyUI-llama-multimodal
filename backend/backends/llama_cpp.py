@@ -656,6 +656,7 @@ class LlamaCppSession:
                 adapter,
                 thinking=thinking,
                 reasoning_strength=effective_reasoning_strength,
+                preserve_thinking=bool(configuration.get("preserve_thinking", False)),
                 custom_chat_template=custom_chat_template,
             )
         if (
@@ -1300,19 +1301,16 @@ def _create_handler(
         or reasoning_strength is not None
         or preserve_thinking
     ):
-        handler_kwargs["extra_template_arguments"] = {
-            "enable_thinking": bool(thinking),
-            "force_reasoning": bool(thinking),
-        }
+        template_arguments: dict[str, Any] = {}
+        if thinking is not None:
+            template_arguments["enable_thinking"] = bool(thinking)
+            template_arguments["force_reasoning"] = bool(thinking)
         if preserve_thinking:
-            handler_kwargs["extra_template_arguments"]["preserve_thinking"] = True
+            template_arguments["preserve_thinking"] = True
         if reasoning_strength is not None:
-            handler_kwargs["extra_template_arguments"]["reasoning_strength"] = (
-                reasoning_strength
-            )
-            handler_kwargs["extra_template_arguments"]["reasoning_effort"] = (
-                reasoning_strength
-            )
+            template_arguments["reasoning_strength"] = reasoning_strength
+            template_arguments["reasoning_effort"] = reasoning_strength
+        handler_kwargs["extra_template_arguments"] = template_arguments
     if handler == "generic":
         handler_kwargs["chat_format"] = custom_chat_template or None
     return handler_class(**handler_kwargs)
@@ -1382,10 +1380,10 @@ def _install_text_template_handler(
         stop_token_ids=stop_token_ids or None,
         special_tokens_map=special_tokens_map,
     )
-    template_arguments: dict[str, Any] = {
-        "enable_thinking": bool(thinking),
-        "force_reasoning": bool(thinking),
-    }
+    template_arguments: dict[str, Any] = {}
+    if thinking is not None:
+        template_arguments["enable_thinking"] = bool(thinking)
+        template_arguments["force_reasoning"] = bool(thinking)
     if preserve_thinking:
         template_arguments["preserve_thinking"] = True
     if reasoning_strength is not None:
@@ -1469,15 +1467,21 @@ def _native_model_kwargs(
                     if effective_reasoning_strength == "high"
                     else effective_reasoning_strength
                 )
-        if thinking is not None or effective_reasoning_strength is not None:
-            handler_kwargs["extra_template_arguments"] = {
-                "enable_thinking": bool(thinking),
-                "force_reasoning": bool(thinking),
-            }
+        if (
+            thinking is not None
+            or effective_reasoning_strength is not None
+            or preserve_thinking
+        ):
+            template_arguments: dict[str, Any] = {}
+            if thinking is not None:
+                template_arguments["enable_thinking"] = bool(thinking)
+                template_arguments["force_reasoning"] = bool(thinking)
+            if preserve_thinking:
+                template_arguments["preserve_thinking"] = True
             if effective_reasoning_strength is not None:
-                handler_kwargs["extra_template_arguments"]["reasoning_strength"] = (
-                    effective_reasoning_strength
-                )
+                template_arguments["reasoning_strength"] = effective_reasoning_strength
+                template_arguments["reasoning_effort"] = effective_reasoning_strength
+            handler_kwargs["extra_template_arguments"] = template_arguments
         if image_min_tokens_override is not None:
             handler_kwargs["image_min_tokens"] = image_min_tokens_override
         if image_max_tokens_override is not None:
@@ -1513,6 +1517,7 @@ def _native_model_kwargs(
             verbose=verbose,
             thinking=thinking,
             reasoning_strength=effective_reasoning_strength,
+            preserve_thinking=preserve_thinking,
             image_min_tokens=image_min_tokens_override,
             image_max_tokens=image_max_tokens_override,
             custom_chat_template=custom_chat_template,
@@ -2011,6 +2016,7 @@ def run_chat(
                     llm,
                     thinking=thinking,
                     reasoning_strength=effective_reasoning_strength,
+                    preserve_thinking=preserve_thinking,
                     custom_chat_template=custom_chat_template,
                 )
             if (
