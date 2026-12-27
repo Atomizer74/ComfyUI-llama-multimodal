@@ -1296,11 +1296,7 @@ def _create_handler(
         handler_kwargs["enable_thinking"] = thinking
     elif handler == "qwen3_vl" and thinking is not None:
         handler_kwargs["force_reasoning"] = thinking
-    elif (
-        thinking is not None
-        or reasoning_strength is not None
-        or preserve_thinking
-    ):
+    elif thinking is not None or reasoning_strength is not None or preserve_thinking:
         template_arguments: dict[str, Any] = {}
         if thinking is not None:
             template_arguments["enable_thinking"] = bool(thinking)
@@ -2103,9 +2099,8 @@ def run_chat(
                                 content_parts.append(content_delta)
                             if isinstance(reasoning_delta, str) and reasoning_delta:
                                 reasoning_parts.append(reasoning_delta)
-                            if (
-                                (isinstance(content_delta, str) and content_delta)
-                                or (isinstance(reasoning_delta, str) and reasoning_delta)
+                            if (isinstance(content_delta, str) and content_delta) or (
+                                isinstance(reasoning_delta, str) and reasoning_delta
                             ):
                                 generated_tokens += 1
                                 if progress_callback is not None:
