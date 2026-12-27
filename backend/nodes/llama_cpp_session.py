@@ -671,7 +671,7 @@ class LlamaCppSessionGenerateNode(io.ComfyNode):
                 "Runs one request on a local or server-backed llama.cpp session and "
                 "carries it forward."
             ),
-            is_input_list=True,
+            is_input_list=False,
             not_idempotent=True,
             inputs=_session_generate_inputs(),
             outputs=_session_generate_outputs(),
