@@ -2187,3 +2187,79 @@ def test_retained_session_uses_custom_chat_template(tmp_path):
     assert len(FakeJinjaFormatter.instances) == 1
     assert FakeJinjaFormatter.instances[0].kwargs["template"] == custom_template
     assert result.metrics["configuration"]["custom_chat_template"] is True
+
+
+def test_unloading_native_model_keeps_session_handle_reusable(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    session = LlamaCppSession(
+        model_path=str(model),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+
+    first = session.generate(
+        system="",
+        prompt="first",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+    first_instance = FakeLlama.instances[0]
+    assert first.metrics["session"]["model_reused"] is False
+
+    session.unload_model()
+
+    assert session.closed is False
+    assert first_instance.closed is True
+
+    second = session.generate(
+        system="",
+        prompt="second",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+
+    assert len(FakeLlama.instances) == 2
+    assert second.metrics["session"]["model_reused"] is False
+    assert FakeLlama.instances[1].closed is False
+    session.close()
+
+
+def test_generation_error_releases_model_without_closing_session_handle(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    session = LlamaCppSession(
+        model_path=str(model),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+    FakeLlama.generation_error = RuntimeError("temporary generation failure")
+
+    with pytest.raises(BackendError, match="generation failed"):
+        session.generate(
+            system="",
+            prompt="first",
+            media=normalize_media(),
+            max_tokens=8,
+            seed=-1,
+            stop="",
+        )
+
+    assert session.closed is False
+    assert FakeLlama.instances[0].closed is True
+
+    FakeLlama.generation_error = None
+    result = session.generate(
+        system="",
+        prompt="retry",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+
+    assert len(FakeLlama.instances) == 2
+    assert result.metrics["session"]["model_reused"] is False
+    session.close()
