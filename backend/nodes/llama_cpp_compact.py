@@ -1519,6 +1519,8 @@ def _execute_compact(
         if hardware_profile is None
         else unwrap_required_scalar("hardware_profile", hardware_profile)
     )
+    # The profile exposes MiB for usability; llama.cpp accepts bytes.
+    compact_hardware_profile["moe_cache_size"] *= 1024 * 1024
     image_token_floor = capacity["image_min_tokens"]
     image_token_limit = capacity["image_max_tokens"]
     output_token_limit = int(unwrap_optional_scalar("max_tokens", max_tokens, 512))
