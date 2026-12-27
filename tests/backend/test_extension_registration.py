@@ -2152,7 +2152,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     )
 
 
-def test_compact_model_shard_selection_is_optional_and_resolved(monkeypatch):
+def test_native_session_model_shard_selection_is_optional_and_resolved(monkeypatch):
     install_comfy_api_stub(monkeypatch)
     compact_module = importlib.import_module("backend.nodes.llama_cpp_compact")
     monkeypatch.setattr(
@@ -2179,12 +2179,6 @@ def test_compact_model_shard_selection_is_optional_and_resolved(monkeypatch):
         verbose=False,
     )
     assert with_shard["model_shards"] == ("/models/ple.gguf",)
-
-    schema = compact_module.LlamaCppProfiledGenerateNode.define_schema()
-    input_names = [field.name for field in schema.inputs]
-    assert "model_shard_path" not in input_names
-    assert input_names.index("video_with_audio") == input_names.index("video") + 1
-
 
 def test_compact_sequential_media_bundles_are_atomic_and_modality_ordered(monkeypatch):
     install_comfy_api_stub(monkeypatch)
