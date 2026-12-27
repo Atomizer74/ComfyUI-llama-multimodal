@@ -320,13 +320,28 @@ def _runtime_server_arguments(
                 hardware["flash_attention"]
             ],
             "--load-mode",
-            "mmap" if hardware["use_mmap"] else "none",
+            hardware["load_mode"],
+            "--lazy-mode",
+            hardware["lazy_mode"],
             "--reasoning",
             reasoning_mode,
         )
     )
     if hardware["n_threads"] > 0:
         arguments.extend(("--threads", str(hardware["n_threads"])))
+    if hardware["cpu_moe"]:
+        arguments.append("--cpu-moe")
+    if hardware["n_cpu_moe"] > 0:
+        arguments.extend(("--n-cpu-moe", str(hardware["n_cpu_moe"])))
+    if hardware["moe_cache_size"] > 0:
+        arguments.extend(
+            (
+                "--moe-cache-size",
+                str(hardware["moe_cache_size"] * 1024 * 1024),
+                "--moe-cache-cpu-share",
+                str(hardware["moe_cache_cpu_share"]),
+            )
+        )
     if reasoning_mode != "off":
         if reasoning_config["reasoning_effort"] != "auto":
             arguments.extend(
