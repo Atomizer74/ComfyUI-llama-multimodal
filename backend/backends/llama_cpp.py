@@ -306,6 +306,8 @@ class LlamaCppSession:
             raise BackendError("The Llama.cpp session has already been unloaded.")
         reuse_kv_cache = request.pop("reuse_kv_cache", False)
         media_before_prompt = request.pop("media_before_prompt", False)
+        progress_callback = request.pop("progress_callback", None)
+        interrupt_callback = request.pop("interrupt_callback", None)
         if not isinstance(reuse_kv_cache, bool):
             raise InputNormalizationError("reuse_kv_cache must be a boolean.")
         if not isinstance(media_before_prompt, bool):
@@ -331,6 +333,8 @@ class LlamaCppSession:
                 bindings=self._bindings,
                 reuse_kv_cache=reuse_kv_cache,
                 media_before_prompt=media_before_prompt,
+                progress_callback=progress_callback,
+                interrupt_callback=interrupt_callback,
                 **configuration,
                 **request,
             )
