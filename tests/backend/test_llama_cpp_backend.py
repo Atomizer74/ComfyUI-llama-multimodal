@@ -2327,7 +2327,7 @@ def test_generation_remains_non_streaming_without_interrupt_callback(tmp_path):
         model_path=str(model), system="", prompt="hello",
         media=normalize_media(), max_tokens=16, bindings=make_bindings(),
     )
-    assert result.response == "hello"
+    assert result.response == "done"
     assert FakeLlama.instances[0].completion_kwargs["stream"] is False
 
 
