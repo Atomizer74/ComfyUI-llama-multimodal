@@ -1721,7 +1721,7 @@ def _compact_profiled_generate_inputs(
 ) -> list[Any]:
     inputs = _compact_common_inputs(include_video_with_audio=include_video_with_audio)
     inputs.insert(
-        4,
+        5,
         LlamaCppReasoningConfigType.Input(
             "reasoning",
             optional=True,
@@ -1732,7 +1732,7 @@ def _compact_profiled_generate_inputs(
         ),
     )
     inputs.insert(
-        5,
+        6,
         LlamaCppSpeculativeConfigType.Input(
             "speculative",
             optional=True,
