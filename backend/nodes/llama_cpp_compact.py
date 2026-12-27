@@ -1368,6 +1368,8 @@ def build_compact_session_kwargs(
         if hardware_profile is None
         else unwrap_required_scalar("hardware_profile", hardware_profile)
     )
+    # The profile exposes MiB for usability; llama.cpp accepts bytes.
+    compact_hardware_profile["moe_cache_size"] *= 1024 * 1024
     reasoning_mode = reasoning_config["reasoning_mode"]
     if (
         profile_reasoning_mode is not None
