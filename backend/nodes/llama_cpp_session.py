@@ -589,10 +589,6 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
         )
 
     @classmethod
-    def fingerprint_inputs(cls, **_kwargs: Any) -> int:
-        return time.monotonic_ns()
-
-    @classmethod
     def execute(cls, **values: Any) -> io.NodeOutput:
         custom_handler = unwrap_required_scalar(
             "custom_handler", values.pop("custom_handler", "auto")
@@ -1010,8 +1006,9 @@ class LlamaCppUnloadSessionNode(io.ComfyNode):
             display_name="[llama.cpp] Unload Session",
             category=f"{BASE_CATEGORY}/session",
             description=(
-                "Unloads a local or server-backed Llama.cpp session. Connect session and "
-                "a final End Loop result to timing so unloading runs after the loop."
+                "Releases native model resources while preserving the reusable session "
+                "handle. Server-backed sessions are closed. Connect session and a final "
+                "End Loop result to timing so unloading runs after the loop."
             ),
             is_input_list=True,
             is_output_node=True,
@@ -1034,7 +1031,7 @@ class LlamaCppUnloadSessionNode(io.ComfyNode):
             raise TypeError(
                 "session must be a Llama.cpp Create or Connect Session output."
             )
-        resolved_session.close()
+        _unload_session_resources(resolved_session)
         return io.NodeOutput(timing)
 
 
