@@ -312,10 +312,6 @@ class LlamaCppSession:
     def generate(self, **request: Any) -> LlamaCppResult:
         if self._closed:
             raise BackendError("The Llama.cpp session has already been unloaded.")
-        # Prompt-end cleanup releases native weights and untracks this handle. Re-track
-        # it whenever a cache miss actually invokes Generate so the next prompt can
-        # release the model again without closing the cached session object.
-        track_session(self)
         reuse_kv_cache = request.pop("reuse_kv_cache", False)
         media_before_prompt = request.pop("media_before_prompt", False)
         interrupt_callback = request.pop("interrupt_callback", None)
@@ -339,6 +335,9 @@ class LlamaCppSession:
                 "Session reasoning_budget cannot exceed Generate max_tokens."
             )
         model_was_loaded = self._native_session.llm is not None
+        # Prompt-end cleanup releases native weights and untracks this handle. Re-track
+        # it only after request validation, when a cache miss actually starts inference.
+        track_session(self)
         try:
             result = run_chat(
                 bindings=self._bindings,
