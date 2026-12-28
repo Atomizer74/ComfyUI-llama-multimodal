@@ -16,6 +16,7 @@ from backend.backends.llama_cpp import (
 from backend.core import (
     BackendError,
     InputNormalizationError,
+    MediaBundle,
     normalize_audio,
     normalize_images,
     normalize_media,
