@@ -192,19 +192,33 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
 
     class TrackedSession:
         closed = False
+        unload_count = 0
+
+        def unload_model(self):
+            self.unload_count += 1
 
         def close(self):
             self.closed = True
 
-    tracked_session = TrackedSession()
-    importlib.import_module(
+    cleanup_module = importlib.import_module(
         "backend.llama_cpp.llama_cpp_session_cleanup"
-    ).track_session(tracked_session)
+    )
+    tracked_session = TrackedSession()
+    cleanup_module.track_session(tracked_session)
     cleanup_provider.on_prompt_end("interrupted-prompt")
+    assert tracked_session.unload_count == 1
+    assert tracked_session.closed is False
+
+    # Process shutdown still permanently closes any retained handles.
+    cleanup_module.track_session(tracked_session)
+    cleanup_module.close_tracked_sessions()
     assert tracked_session.closed is True
 
     node_classes = asyncio.run(extension.get_node_list())
     schemas = [node_class.define_schema() for node_class in node_classes]
+
+    session_module = importlib.import_module("backend.nodes.llama_cpp_session")
+    assert "fingerprint_inputs" not in session_module.LlamaCppCreateSessionNode.__dict__
 
     assert isinstance(extension, ComfyExtension)
     assert [schema.node_id for schema in schemas] == [
