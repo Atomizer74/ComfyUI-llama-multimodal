@@ -21,7 +21,10 @@ from backend.core import (
     normalize_media,
     normalize_video,
 )
-from backend.llama_cpp.llama_cpp_session_cleanup import close_tracked_sessions
+from backend.llama_cpp.llama_cpp_session_cleanup import (
+    close_tracked_sessions,
+    unload_tracked_sessions,
+)
 from tests.backend.tensor_stub import VideoInputStub, silent_audio, solid_image
 
 NATIVE_EVENTS = []
@@ -1365,6 +1368,50 @@ def test_retained_session_reuses_model_until_prompt_end_unload(tmp_path):
     assert session.closed is True
     assert instance.closed is True
     assert instance.close_count == 1
+
+
+def test_prompt_end_unloads_native_model_but_keeps_session_reusable(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+    session = LlamaCppSession(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+
+    first = session.generate(
+        system="",
+        prompt="first request",
+        media=MediaBundle(()),
+        max_tokens=32,
+        seed=123,
+        stop="",
+    )
+    first_instance = FakeLlama.instances[0]
+    assert first.metrics["model_unloaded"] is False
+    assert first_instance.closed is False
+
+    unload_tracked_sessions()
+
+    assert session.closed is False
+    assert first_instance.closed is True
+
+    second = session.generate(
+        system="",
+        prompt="second request",
+        media=MediaBundle(()),
+        max_tokens=32,
+        seed=123,
+        stop="",
+    )
+    assert len(FakeLlama.instances) == 2
+    second_instance = FakeLlama.instances[1]
+    assert second_instance.closed is False
+    assert second.metrics["session"]["model_reused"] is False
+
+    close_tracked_sessions()
+    assert session.closed is True
+    assert second_instance.closed is True
 
 
 def test_retained_session_allows_kv_prefix_reuse_with_media_before_prompt(tmp_path):
