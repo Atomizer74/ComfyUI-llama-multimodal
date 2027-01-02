@@ -2647,3 +2647,70 @@ def test_multimodal_jinja_handler_receives_preserve_thinking_kwargs(tmp_path):
     assert arguments["enable_thinking"] is True
     assert arguments["preserve_thinking"] is True
     assert arguments["reasoning_effort"] == "high"
+
+
+def test_qwen4_multimodal_handler_uses_embedded_template_and_splits_thinking(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+    FakeLlama.response = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "Reasoning text</think>Final answer",
+                }
+            }
+        ],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
+    }
+
+    result = run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="qwen4",
+        system="system",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        thinking=True,
+        reasoning_strength="xhigh",
+        preserve_thinking=False,
+        bindings=make_bindings(qwen4=FakeHandler),
+    )
+
+    handler = FakeHandler.instances[0]
+    assert handler.kwargs == {
+        "mmproj_path": str(mmproj.resolve()),
+        "verbose": False,
+        "extra_template_arguments": {
+            "enable_thinking": True,
+            "force_reasoning": True,
+            "preserve_thinking": False,
+            "reasoning_strength": "xhigh",
+            "reasoning_effort": "xhigh",
+        },
+        "chat_format": None,
+    }
+    completion_kwargs = FakeLlama.instances[0].completion_kwargs
+    assert completion_kwargs["reasoning_format"] == "deepseek"
+    assert completion_kwargs["reasoning_start"] == "<think>"
+    assert completion_kwargs["reasoning_end"] == "</think>"
+    assert completion_kwargs["reasoning_start_in_prompt"] is True
+    assert result.thinking == "Reasoning text"
+    assert result.response == "Final answer"
+
+
+def test_qwen4_non_thinking_does_not_enable_reasoning_extraction(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="qwen4",
+        system="",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        thinking=False,
+        bindings=make_bindings(qwen4=FakeHandler),
+    )
+
+    completion_kwargs = FakeLlama.instances[0].completion_kwargs
+    assert "reasoning_format" not in completion_kwargs
