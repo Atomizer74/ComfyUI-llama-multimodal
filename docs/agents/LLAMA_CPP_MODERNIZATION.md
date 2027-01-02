@@ -93,6 +93,14 @@ state and signals native abort; after inference unwinds, the original ComfyUI in
 exception is propagated. The session catches BaseException-based cancellation to release
 the loaded native model while preserving the reusable workflow session handle.
 
+For Qwen4, the native handler selector now has a dedicated `qwen4` route that uses
+JamePeng's `GenericMTMDChatHandler` with the GGUF's embedded chat template (or an
+explicitly supplied Qwen4 template). It passes Qwen4's `reasoning_effort` template
+argument and requests `reasoning_format="deepseek"` with the opening `<think>` marker
+treated as part of the generation prompt. This lets the non-streaming API populate
+`message.reasoning_content` separately from `message.content`. The existing `qwen35`
+handler remains a separate path; real-model text and image validation is still required.
+
 ## Current validation boundary
 
 Passing unit tests do not prove that a model loads or performs correctly on a particular GPU. In particular, Qwen4 MTP, PLE, multimodal projector integration, VRAM reuse, and throughput need real-model validation on the target RunPod A40 setup. Local CPU tests are useful for API, parsing, lifecycle, list-mapping, and cancellation logic, but cannot replace that GPU validation.
