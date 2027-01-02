@@ -1509,10 +1509,6 @@ def _native_model_kwargs(
                     if effective_reasoning_strength == "high"
                     else effective_reasoning_strength
                 )
-        elif handler == "qwen4":
-            handler_kwargs["preserve_thinking"] = bool(preserve_thinking)
-            if effective_reasoning_strength is not None:
-                handler_kwargs["reasoning_effort"] = effective_reasoning_strength
         if (
             thinking is not None
             or effective_reasoning_strength is not None
