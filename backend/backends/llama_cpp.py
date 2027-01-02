@@ -18,6 +18,7 @@ from ..llama_cpp.llama_cpp_session_cleanup import track_session, untrack_session
 HANDLER_NAMES = (
     "auto",
     "generic",
+    "qwen4",
     "gemma4",
     "qwen3_vl",
     "qwen25_vl",
@@ -28,6 +29,7 @@ REASONING_STRENGTHS = ("auto", "low", "medium", "high", "xhigh")
 _MAX_REASONING_BUDGET = 65536
 _HANDLER_CLASSES = {
     "generic": "GenericMTMDChatHandler",
+    "qwen4": "GenericMTMDChatHandler",
     "gemma4": "Gemma4ChatHandler",
     "qwen3_vl": "Qwen3VLChatHandler",
     "qwen25_vl": "Qwen25VLChatHandler",
@@ -1339,14 +1341,14 @@ def _create_handler(
         if thinking is not None:
             template_arguments["enable_thinking"] = bool(thinking)
             template_arguments["force_reasoning"] = bool(thinking)
-        if preserve_thinking:
-            template_arguments["preserve_thinking"] = True
+        if preserve_thinking or handler == "qwen4":
+            template_arguments["preserve_thinking"] = bool(preserve_thinking)
         if reasoning_strength is not None:
             template_arguments["reasoning_strength"] = reasoning_strength
-            if handler == "generic":
+            if handler in {"generic", "qwen4"}:
                 template_arguments["reasoning_effort"] = reasoning_strength
         handler_kwargs["extra_template_arguments"] = template_arguments
-    if handler == "generic":
+    if handler in {"generic", "qwen4"}:
         handler_kwargs["chat_format"] = custom_chat_template or None
     return handler_class(**handler_kwargs)
 
@@ -1355,6 +1357,7 @@ def _install_text_template_handler(
     bindings: LlamaCppBindings,
     llm: _LlamaPublicAdapter,
     *,
+    handler: str,
     thinking: bool | None,
     reasoning_strength: str | None,
     preserve_thinking: bool = False,
@@ -1420,8 +1423,8 @@ def _install_text_template_handler(
     if thinking is not None:
         template_arguments["enable_thinking"] = bool(thinking)
         template_arguments["force_reasoning"] = bool(thinking)
-    if preserve_thinking:
-        template_arguments["preserve_thinking"] = True
+    if preserve_thinking or handler == "qwen4":
+        template_arguments["preserve_thinking"] = bool(preserve_thinking)
     if reasoning_strength is not None:
         template_arguments["reasoning_strength"] = reasoning_strength
         template_arguments["reasoning_effort"] = reasoning_strength
@@ -1515,11 +1518,11 @@ def _native_model_kwargs(
             if thinking is not None:
                 template_arguments["enable_thinking"] = bool(thinking)
                 template_arguments["force_reasoning"] = bool(thinking)
-            if preserve_thinking:
-                template_arguments["preserve_thinking"] = True
+            if preserve_thinking or handler == "qwen4":
+                template_arguments["preserve_thinking"] = bool(preserve_thinking)
             if effective_reasoning_strength is not None:
                 template_arguments["reasoning_strength"] = effective_reasoning_strength
-                if handler == "generic":
+                if handler in {"generic", "qwen4"}:
                     template_arguments["reasoning_effort"] = (
                         effective_reasoning_strength
                     )
@@ -2113,6 +2116,7 @@ def run_chat(
                 _install_text_template_handler(
                     native,
                     llm,
+                    handler=handler,
                     thinking=thinking,
                     reasoning_strength=effective_reasoning_strength,
                     preserve_thinking=preserve_thinking,
@@ -2158,6 +2162,18 @@ def run_chat(
             }
             if stop:
                 completion_kwargs["stop"] = [stop]
+            if handler == "qwen4":
+                # Qwen4 emits a compact <think>...</think> block in the completion.
+                # Use JamePeng's parser to move it into reasoning_content; when
+                # thinking is disabled or skipped adaptively, ordinary content passes
+                # through unchanged because no opening marker is present.
+                completion_kwargs.update(
+                    {
+                        "reasoning_format": "deepseek",
+                        "reasoning_start": "<think>",
+                        "reasoning_end": "</think>",
+                    }
+                )
             budget_arguments, reasoning_budget_format = _reasoning_budget_arguments(
                 metadata=llm.metadata,
                 handler=handler,
