@@ -2606,12 +2606,13 @@ def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
 
     run_chat(
         model_path=str(model),
+        handler="qwen4",
         system="",
         prompt="continue the conversation",
         media=normalize_media(),
         thinking=True,
         reasoning_strength="high",
-        preserve_thinking=True,
+        preserve_thinking=False,
         bindings=make_bindings(
             jinja_formatter_class=FakeJinjaFormatter,
             chat_formatter_to_handler=to_handler,
@@ -2622,7 +2623,7 @@ def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
     formatter = FakeJinjaFormatter.instances[0]
     assert formatter.call_kwargs["enable_thinking"] is True
     assert formatter.call_kwargs["force_reasoning"] is True
-    assert formatter.call_kwargs["preserve_thinking"] is True
+    assert formatter.call_kwargs["preserve_thinking"] is False
     assert formatter.call_kwargs["reasoning_effort"] == "high"
     assert formatter.call_kwargs["reasoning_strength"] == "high"
 
@@ -2647,3 +2648,100 @@ def test_multimodal_jinja_handler_receives_preserve_thinking_kwargs(tmp_path):
     assert arguments["enable_thinking"] is True
     assert arguments["preserve_thinking"] is True
     assert arguments["reasoning_effort"] == "high"
+
+
+def test_qwen4_multimodal_handler_uses_embedded_template_and_splits_thinking(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+    FakeLlama.response = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "Final answer",
+                    "reasoning_content": "Reasoning text",
+                }
+            }
+        ],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
+    }
+
+    result = run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="qwen4",
+        system="system",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        thinking=True,
+        reasoning_strength="xhigh",
+        preserve_thinking=False,
+        bindings=make_bindings(qwen4=FakeHandler),
+    )
+
+    handler = FakeHandler.instances[0]
+    assert handler.kwargs == {
+        "mmproj_path": str(mmproj.resolve()),
+        "verbose": False,
+        "extra_template_arguments": {
+            "enable_thinking": True,
+            "force_reasoning": True,
+            "preserve_thinking": False,
+            "reasoning_strength": "xhigh",
+            "reasoning_effort": "xhigh",
+        },
+        "chat_format": None,
+    }
+    completion_kwargs = FakeLlama.instances[0].completion_kwargs
+    assert completion_kwargs["reasoning_format"] == "deepseek"
+    assert completion_kwargs["reasoning_start"] == "<think>"
+    assert completion_kwargs["reasoning_end"] == "</think>"
+    assert "reasoning_start_in_prompt" not in completion_kwargs
+    assert result.thinking == "Reasoning text"
+    assert result.response == "Final answer"
+
+
+def test_qwen4_non_thinking_keeps_reasoning_extraction_enabled(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="qwen4",
+        system="",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        thinking=False,
+        bindings=make_bindings(qwen4=FakeHandler),
+    )
+
+    completion_kwargs = FakeLlama.instances[0].completion_kwargs
+    assert completion_kwargs["reasoning_format"] == "deepseek"
+
+
+def test_qwen4_text_only_with_mmproj_uses_template_kwargs(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="qwen4",
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        thinking=True,
+        reasoning_strength="high",
+        preserve_thinking=False,
+        bindings=make_bindings(),
+    )
+
+    handler_kwargs = FakeLlama.instances[0].kwargs["chat_handler_kwargs"]
+    assert "preserve_thinking" not in handler_kwargs
+    assert "reasoning_effort" not in handler_kwargs
+    assert handler_kwargs["extra_template_arguments"] == {
+        "enable_thinking": True,
+        "force_reasoning": True,
+        "preserve_thinking": False,
+        "reasoning_strength": "high",
+        "reasoning_effort": "high",
+    }
+    assert FakeLlama.instances[0].completion_kwargs["reasoning_format"] == "deepseek"
