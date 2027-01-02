@@ -2606,12 +2606,13 @@ def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
 
     run_chat(
         model_path=str(model),
+        handler="qwen4",
         system="",
         prompt="continue the conversation",
         media=normalize_media(),
         thinking=True,
         reasoning_strength="high",
-        preserve_thinking=True,
+        preserve_thinking=False,
         bindings=make_bindings(
             jinja_formatter_class=FakeJinjaFormatter,
             chat_formatter_to_handler=to_handler,
@@ -2622,7 +2623,7 @@ def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
     formatter = FakeJinjaFormatter.instances[0]
     assert formatter.call_kwargs["enable_thinking"] is True
     assert formatter.call_kwargs["force_reasoning"] is True
-    assert formatter.call_kwargs["preserve_thinking"] is True
+    assert formatter.call_kwargs["preserve_thinking"] is False
     assert formatter.call_kwargs["reasoning_effort"] == "high"
     assert formatter.call_kwargs["reasoning_strength"] == "high"
 
