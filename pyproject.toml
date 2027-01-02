@@ -19,6 +19,7 @@ packages = ["backend"]
 [tool.uv-dynamic-versioning]
 vcs = "git"
 strict = true
+fallback-version = "0.0.0"
 
 [project.optional-dependencies]
 llama = ["makoto-decision"]

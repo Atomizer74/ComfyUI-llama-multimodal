@@ -37,6 +37,7 @@ from .llama_cpp_compact import (
     LlamaCppModelProfileType,
     LlamaCppReasoningConfigType,
     LlamaCppSpeculativeConfigType,
+    _model_shard_options,
     _sequential_media_bundles,
     _sequential_prompts,
     build_compact_session_kwargs,
@@ -76,7 +77,11 @@ def _session_generate_inputs() -> list[Any]:
             default=False,
             label_on="Unload",
             label_off="Keep",
-            tooltip="Unload the session after generation completes.",
+            tooltip=(
+                "Native sessions release the model but keep the handle reusable; "
+                "the next request reloads it. Server-backed sessions close their "
+                "server connection."
+            ),
         ),
         LlamaCppModelProfileType.Input(
             "model_profile",
@@ -124,11 +129,38 @@ def _session_prompt_generate_inputs() -> list[Any]:
     return inputs
 
 
+def _comfy_interrupt_callback():
+    """Raise ComfyUI's interruption exception when the current job is stopped."""
+
+    def check_interrupted() -> None:
+        try:
+            from comfy import model_management
+        except ImportError:
+            return
+        interrupt = getattr(
+            model_management, "throw_exception_if_processing_interrupted", None
+        )
+        if callable(interrupt):
+            interrupt()
+
+    return check_interrupted
+
+
+def _unload_session_resources(session: Any) -> None:
+    # Native sessions can release VRAM and reload on the next request while their
+    # workflow handle remains valid. A server-owned session is stopped on close.
+    unload_model = getattr(session, "unload_model", None)
+    if callable(unload_model):
+        unload_model()
+    else:
+        session.close()
+
+
 def _session_sequence_outputs(
     session: Any, results: list[Any], *, unload_after_sequence: bool
 ) -> io.NodeOutput:
     if unload_after_sequence:
-        session.close()
+        _unload_session_resources(session)
         results[-1].metrics["model_unloaded"] = True
         results[-1].metrics["session"]["unload_required"] = False
         results[-1].media_diagnostics["model_unloaded_after_response"] = True
@@ -194,8 +226,9 @@ def _runtime_server_arguments(
     if not isinstance(selected_chat_template, str):
         raise InputNormalizationError("custom_chat_template must be a string.")
 
+    default_server_hardware = {**DEFAULT_COMPACT_HARDWARE_PROFILE, "load_mode": "mmap"}
     hardware = normalize_compact_hardware_profile(
-        DEFAULT_COMPACT_HARDWARE_PROFILE
+        default_server_hardware
         if hardware_profile is None
         else unwrap_required_scalar("hardware_profile", hardware_profile)
     )
@@ -283,13 +316,35 @@ def _runtime_server_arguments(
                 hardware["flash_attention"]
             ],
             "--load-mode",
-            "mmap" if hardware["use_mmap"] else "none",
+            {
+                "auto": "auto",
+                "none": "none",
+                "mmap": "mmap",
+                "mlock": "mlock",
+                "mmap_mlock": "mmap+mlock",
+                "direct_io": "dio",
+            }[hardware["load_mode"]],
+            "--lazy-mode",
+            hardware["lazy_mode"],
             "--reasoning",
             reasoning_mode,
         )
     )
     if hardware["n_threads"] > 0:
         arguments.extend(("--threads", str(hardware["n_threads"])))
+    if hardware["cpu_moe"]:
+        arguments.append("--cpu-moe")
+    if hardware["n_cpu_moe"] > 0:
+        arguments.extend(("--n-cpu-moe", str(hardware["n_cpu_moe"])))
+    if hardware["moe_cache_size"] > 0:
+        arguments.extend(
+            (
+                "--moe-cache-mib",
+                str(hardware["moe_cache_size"]),
+                "--moe-cache-cpu-share",
+                str(hardware["moe_cache_cpu_share"]),
+            )
+        )
     if reasoning_mode != "off":
         if reasoning_config["reasoning_effort"] != "auto":
             arguments.extend(
@@ -470,14 +525,17 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
     @classmethod
     def define_schema(cls) -> io.Schema:
         model_options, mmproj_options = _gguf_options()
+        model_shard_options = _model_shard_options()
         return io.Schema(
             node_id="LlamaCppMtmd_CreateSession",
             display_name="[llama.cpp] Create Native Session",
             category=f"{BASE_CATEGORY}/session",
             description=(
-                "Keeps one Llama.cpp model resident until Llama.cpp Unload Session. "
-                "Sessions left open during an interrupted workflow unload at prompt end. "
-                "Place this before Start Loop and carry its session through End Loop."
+                "Keeps one Llama.cpp model resident across requests. Generate can "
+                "release the native model while keeping this handle reusable; Unload "
+                "Session permanently closes the handle. Sessions left open during an "
+                "interrupted workflow unload at prompt end. Place this before Start Loop "
+                "and carry its session through End Loop."
             ),
             is_input_list=True,
             not_idempotent=True,
@@ -487,6 +545,17 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
                 ),
                 io.Combo.Input(
                     "mmproj_path", options=mmproj_options, default=NO_MMPROJ_OPTION
+                ),
+                io.Combo.Input(
+                    "model_shard_path",
+                    options=model_shard_options,
+                    default=NO_MMPROJ_OPTION,
+                    tooltip=(
+                        "Optional additional GGUF loaded alongside the target model through "
+                        "JamePeng's model_shards argument. Use for a separate PLE or other "
+                        "auxiliary table; do not select numbered model splits, mmproj, or "
+                        "a speculative draft model here."
+                    ),
                 ),
                 LlamaCppModelProfileType.Input("model_profile", optional=True),
                 io.Combo.Input(
@@ -518,10 +587,6 @@ class LlamaCppCreateSessionNode(io.ComfyNode):
             ],
             outputs=[LlamaCppSessionType.Output("session", display_name="session")],
         )
-
-    @classmethod
-    def fingerprint_inputs(cls, **_kwargs: Any) -> int:
-        return time.monotonic_ns()
 
     @classmethod
     def execute(cls, **values: Any) -> io.NodeOutput:
@@ -662,7 +727,7 @@ class LlamaCppSessionGenerateNode(io.ComfyNode):
                 "Runs one request on a local or server-backed llama.cpp session and "
                 "carries it forward."
             ),
-            is_input_list=True,
+            is_input_list=False,
             not_idempotent=True,
             inputs=_session_generate_inputs(),
             outputs=_session_generate_outputs(),
@@ -715,9 +780,11 @@ class LlamaCppSessionGenerateNode(io.ComfyNode):
         }
         if profile is not None:
             request["model_profile"] = profile
+        if isinstance(resolved_session, LlamaCppSession):
+            request["interrupt_callback"] = _comfy_interrupt_callback()
         result = resolved_session.generate(**request)
         if bool(unwrap_required_scalar("session_unload", session_unload)):
-            resolved_session.close()
+            _unload_session_resources(resolved_session)
             result.metrics["model_unloaded"] = True
             result.metrics["session"]["unload_required"] = False
             result.media_diagnostics["model_unloaded_after_response"] = True
@@ -801,14 +868,23 @@ class LlamaCppSessionSequentialGenerateNode(io.ComfyNode):
         if profile is not None:
             common_request["model_profile"] = profile
 
-        results = [
-            resolved_session.generate(
+        interrupt_callback = (
+            _comfy_interrupt_callback()
+            if isinstance(resolved_session, LlamaCppSession)
+            else None
+        )
+        results = []
+        for index, (bundle, item_prompt) in enumerate(
+            zip(bundles, prompts, strict=True)
+        ):
+            request = {
                 **common_request,
-                prompt=item_prompt,
-                media=bundle,
-            )
-            for bundle, item_prompt in zip(bundles, prompts, strict=True)
-        ]
+                "prompt": item_prompt,
+                "media": bundle,
+            }
+            if interrupt_callback is not None:
+                request["interrupt_callback"] = interrupt_callback
+            results.append(resolved_session.generate(**request))
         return _session_sequence_outputs(
             resolved_session,
             results,
@@ -898,16 +974,23 @@ class LlamaCppSessionPromptSequentialGenerateNode(io.ComfyNode):
         if profile is not None:
             common_request["model_profile"] = profile
 
-        results = [
-            resolved_session.generate(
+        interrupt_callback = (
+            _comfy_interrupt_callback()
+            if isinstance(resolved_session, LlamaCppSession)
+            else None
+        )
+        results = []
+        for index, item_prompt in enumerate(prompts):
+            request = {
                 **common_request,
-                prompt=item_prompt,
-                media=bundle,
-                reuse_kv_cache=reuse_value,
-                media_before_prompt=True,
-            )
-            for item_prompt in prompts
-        ]
+                "prompt": item_prompt,
+                "media": bundle,
+                "reuse_kv_cache": reuse_value,
+                "media_before_prompt": True,
+            }
+            if interrupt_callback is not None:
+                request["interrupt_callback"] = interrupt_callback
+            results.append(resolved_session.generate(**request))
         return _session_sequence_outputs(
             resolved_session,
             results,
@@ -923,8 +1006,9 @@ class LlamaCppUnloadSessionNode(io.ComfyNode):
             display_name="[llama.cpp] Unload Session",
             category=f"{BASE_CATEGORY}/session",
             description=(
-                "Unloads a local or server-backed Llama.cpp session. Connect session and "
-                "a final End Loop result to timing so unloading runs after the loop."
+                "Releases native model resources while preserving the reusable session "
+                "handle. Server-backed sessions are closed. Connect session and a final "
+                "End Loop result to timing so unloading runs after the loop."
             ),
             is_input_list=True,
             is_output_node=True,
@@ -947,7 +1031,7 @@ class LlamaCppUnloadSessionNode(io.ComfyNode):
             raise TypeError(
                 "session must be a Llama.cpp Create or Connect Session output."
             )
-        resolved_session.close()
+        _unload_session_resources(resolved_session)
         return io.NodeOutput(timing)
 
 

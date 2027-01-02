@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from importlib import import_module
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock, Thread
 from typing import Any
 
 from ..core import BackendError, InputNormalizationError, MediaBundle
@@ -210,6 +210,14 @@ class _LlamaPublicAdapter:
             self._before_completion()
         return self._llama.create_chat_completion(**kwargs)
 
+    def abort(self) -> None:
+        abort = getattr(self._llama, "abort", None)
+        if not callable(abort):
+            raise BackendError(
+                "The installed llama-cpp-python backend does not expose Llama.abort()."
+            )
+        abort()
+
     def close(self) -> None:
         if self._close_callback is not None:
             self._close_callback()
@@ -306,6 +314,7 @@ class LlamaCppSession:
             raise BackendError("The Llama.cpp session has already been unloaded.")
         reuse_kv_cache = request.pop("reuse_kv_cache", False)
         media_before_prompt = request.pop("media_before_prompt", False)
+        interrupt_callback = request.pop("interrupt_callback", None)
         if not isinstance(reuse_kv_cache, bool):
             raise InputNormalizationError("reuse_kv_cache must be a boolean.")
         if not isinstance(media_before_prompt, bool):
@@ -325,22 +334,32 @@ class LlamaCppSession:
             raise InputNormalizationError(
                 "Session reasoning_budget cannot exceed Generate max_tokens."
             )
+        model_was_loaded = self._native_session.llm is not None
+        # Prompt-end cleanup releases native weights and untracks this handle. Re-track
+        # it only after request validation, when a cache miss actually starts inference.
+        track_session(self)
         try:
             result = run_chat(
                 bindings=self._bindings,
                 reuse_kv_cache=reuse_kv_cache,
                 media_before_prompt=media_before_prompt,
+                interrupt_callback=interrupt_callback,
                 **configuration,
                 **request,
             )
-        except Exception:
-            self.close()
+        except InputNormalizationError:
+            # Invalid request inputs do not touch the retained native model.
+            raise
+        except BaseException:
+            # Exceptions and ComfyUI's BaseException-based interruption signal must
+            # release native resources without permanently invalidating the handle.
+            self.unload_model()
             raise
         self._execution_count += 1
         result.metrics["model_unloaded"] = False
         result.metrics["session"] = {
             "execution_index": self._execution_count - 1,
-            "model_reused": self._execution_count > 1,
+            "model_reused": model_was_loaded,
             "unload_required": True,
         }
         result.media_diagnostics["model_unloaded_after_response"] = False
@@ -519,6 +538,7 @@ class LlamaCppSession:
             label="mmproj_path",
             required=has_media,
         )
+        model_shards = _resolve_model_shards(configuration.get("model_shards", ()))
         gpu_layers = str(configuration.get("gpu_layers", "all"))
         if gpu_layers not in {"auto", "all", "cpu"}:
             raise InputNormalizationError("gpu_layers must be auto, all, or cpu.")
@@ -600,6 +620,7 @@ class LlamaCppSession:
         model_kwargs, chat_handler = _native_model_kwargs(
             self._bindings,
             model_path=model_path,
+            model_shards=model_shards,
             mmproj_path=mmproj_path,
             has_media=has_media,
             handler=handler,
@@ -614,7 +635,12 @@ class LlamaCppSession:
             main_gpu=int(configuration.get("main_gpu", 0)),
             n_threads=int(configuration.get("n_threads", 0)),
             flash_attention=flash_attention,
-            use_mmap=bool(configuration.get("use_mmap", True)),
+            load_mode=str(configuration.get("load_mode", "auto")),
+            lazy_mode=str(configuration.get("lazy_mode", "auto")),
+            cpu_moe=bool(configuration.get("cpu_moe", False)),
+            n_cpu_moe=int(configuration.get("n_cpu_moe", 0)),
+            moe_cache_size=int(configuration.get("moe_cache_size", 0)),
+            moe_cache_cpu_share=float(configuration.get("moe_cache_cpu_share", 0.0)),
             type_k=str(configuration.get("type_k", "FP16")),
             type_v=str(configuration.get("type_v", "FP16")),
             n_ubatch_override=n_ubatch_override,
@@ -641,6 +667,7 @@ class LlamaCppSession:
                 adapter,
                 thinking=thinking,
                 reasoning_strength=effective_reasoning_strength,
+                preserve_thinking=bool(configuration.get("preserve_thinking", False)),
                 custom_chat_template=custom_chat_template,
             )
         if (
@@ -661,14 +688,20 @@ class LlamaCppSession:
                 )
         return chat_handler, model_path, mmproj_path
 
+    def unload_model(self) -> None:
+        """Release native model resources while keeping this workflow handle reusable."""
+        if self._closed:
+            return
+        with _NATIVE_EXECUTION_LOCK:
+            self._native_session.close()
+
     def close(self) -> None:
         if self._closed:
             return
         try:
-            with _NATIVE_EXECUTION_LOCK:
-                self._native_session.close()
-                self._closed = True
+            self.unload_model()
         finally:
+            self._closed = True
             untrack_session(self)
 
 
@@ -832,10 +865,10 @@ def _normalize_native_speculative(
             )
         return None
 
-    if has_media:
+    if has_media and provider == "off" and spec_type != "draft-mtp":
         raise InputNormalizationError(
-            "Native speculative decoding currently supports text-only generation; "
-            "disconnect IMAGE, AUDIO, and VIDEO inputs."
+            "DFlash and DSpark are currently restricted to text-only generation "
+            "in this node; disconnect IMAGE, AUDIO, and VIDEO inputs."
         )
 
     if provider != "off":
@@ -1022,6 +1055,33 @@ def _resolve_file(value: str, *, label: str, required: bool) -> str | None:
     if path.suffix.lower() != ".gguf":
         raise InputNormalizationError(f"{label} must be a GGUF file.")
     return str(path)
+
+
+def _resolve_model_shards(value: Any) -> tuple[str, ...]:
+    """Resolve optional auxiliary GGUF files passed through Llama.model_shards."""
+    if value is None:
+        return ()
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise InputNormalizationError(
+            "model_shards must be a list or tuple of GGUF paths."
+        )
+
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        if not isinstance(item, (str, Path)) or not str(item).strip():
+            raise InputNormalizationError(
+                f"model_shards[{index}] must be a non-empty GGUF file path."
+            )
+        path = _resolve_file(str(item), label=f"model_shards[{index}]", required=True)
+        assert path is not None
+        if path in seen:
+            raise InputNormalizationError(
+                f"model_shards contains the same GGUF file more than once: {path}"
+            )
+        seen.add(path)
+        resolved.append(path)
+    return tuple(resolved)
 
 
 def _data_uri(mime_type: str, payload: bytes) -> str:
@@ -1240,8 +1300,9 @@ def _create_handler(
     verbose: bool,
     thinking: bool | None,
     reasoning_strength: str | None,
-    image_min_tokens: int | None,
-    image_max_tokens: int | None,
+    preserve_thinking: bool = False,
+    image_min_tokens: int | None = None,
+    image_max_tokens: int | None = None,
     custom_chat_template: str = "",
 ) -> Any | None:
     if handler == "auto":
@@ -1273,15 +1334,18 @@ def _create_handler(
         handler_kwargs["enable_thinking"] = thinking
     elif handler == "qwen3_vl" and thinking is not None:
         handler_kwargs["force_reasoning"] = thinking
-    elif thinking is not None or reasoning_strength is not None:
-        handler_kwargs["extra_template_arguments"] = {
-            "enable_thinking": bool(thinking),
-            "force_reasoning": bool(thinking),
-        }
+    elif thinking is not None or reasoning_strength is not None or preserve_thinking:
+        template_arguments: dict[str, Any] = {}
+        if thinking is not None:
+            template_arguments["enable_thinking"] = bool(thinking)
+            template_arguments["force_reasoning"] = bool(thinking)
+        if preserve_thinking:
+            template_arguments["preserve_thinking"] = True
         if reasoning_strength is not None:
-            handler_kwargs["extra_template_arguments"]["reasoning_strength"] = (
-                reasoning_strength
-            )
+            template_arguments["reasoning_strength"] = reasoning_strength
+            if handler == "generic":
+                template_arguments["reasoning_effort"] = reasoning_strength
+        handler_kwargs["extra_template_arguments"] = template_arguments
     if handler == "generic":
         handler_kwargs["chat_format"] = custom_chat_template or None
     return handler_class(**handler_kwargs)
@@ -1293,9 +1357,15 @@ def _install_text_template_handler(
     *,
     thinking: bool | None,
     reasoning_strength: str | None,
+    preserve_thinking: bool = False,
     custom_chat_template: str = "",
 ) -> bool:
-    if thinking is None and reasoning_strength is None and not custom_chat_template:
+    if (
+        thinking is None
+        and reasoning_strength is None
+        and not preserve_thinking
+        and not custom_chat_template
+    ):
         if llm.chat_handler is not None:
             llm.chat_handler = None
         return False
@@ -1317,6 +1387,7 @@ def _install_text_template_handler(
         if (
             "enable_thinking" in template
             or "force_reasoning" in template
+            or "preserve_thinking" in template
             or custom_chat_template
         ):
             raise BackendError(
@@ -1345,12 +1416,15 @@ def _install_text_template_handler(
         stop_token_ids=stop_token_ids or None,
         special_tokens_map=special_tokens_map,
     )
-    template_arguments: dict[str, Any] = {
-        "enable_thinking": bool(thinking),
-        "force_reasoning": bool(thinking),
-    }
+    template_arguments: dict[str, Any] = {}
+    if thinking is not None:
+        template_arguments["enable_thinking"] = bool(thinking)
+        template_arguments["force_reasoning"] = bool(thinking)
+    if preserve_thinking:
+        template_arguments["preserve_thinking"] = True
     if reasoning_strength is not None:
         template_arguments["reasoning_strength"] = reasoning_strength
+        template_arguments["reasoning_effort"] = reasoning_strength
     configured_formatter = partial(formatter, **template_arguments)
     llm.chat_handler = to_handler(configured_formatter)
     return True
@@ -1360,6 +1434,7 @@ def _native_model_kwargs(
     native: LlamaCppBindings,
     *,
     model_path: str,
+    model_shards: tuple[str, ...],
     mmproj_path: str | None,
     has_media: bool,
     handler: str,
@@ -1374,7 +1449,12 @@ def _native_model_kwargs(
     main_gpu: int,
     n_threads: int,
     flash_attention: str,
-    use_mmap: bool,
+    load_mode: str,
+    lazy_mode: str,
+    cpu_moe: bool,
+    n_cpu_moe: int,
+    moe_cache_size: int,
+    moe_cache_cpu_share: float,
     type_k: str,
     type_v: str,
     n_ubatch_override: int | None,
@@ -1393,11 +1473,25 @@ def _native_model_kwargs(
         "main_gpu": int(main_gpu),
         "n_threads": None if int(n_threads) <= 0 else int(n_threads),
         "flash_attn_type": _FLASH_ATTN_TYPES[flash_attention],
-        "use_mmap": bool(use_mmap),
+        "load_mode": {
+            "auto": -1,
+            "none": 0,
+            "mmap": 1,
+            "mlock": 2,
+            "mmap_mlock": 3,
+            "direct_io": 4,
+        }[load_mode],
+        "lazy_mode": {"off": 0, "auto": 1, "on": 2}[lazy_mode],
+        "cpu_moe": bool(cpu_moe),
+        "n_cpu_moe": int(n_cpu_moe),
+        "moe_cache_size": int(moe_cache_size),
+        "moe_cache_cpu_share": float(moe_cache_cpu_share),
         "type_k": _kv_cache_type_id("type_k", type_k),
         "type_v": _kv_cache_type_id("type_v", type_v),
         "verbose": bool(verbose),
     }
+    if model_shards:
+        model_kwargs["model_shards"] = model_shards
     if n_ubatch_override is not None:
         model_kwargs["n_ubatch"] = n_ubatch_override
     if not has_media:
@@ -1412,15 +1506,24 @@ def _native_model_kwargs(
                     if effective_reasoning_strength == "high"
                     else effective_reasoning_strength
                 )
-        if thinking is not None or effective_reasoning_strength is not None:
-            handler_kwargs["extra_template_arguments"] = {
-                "enable_thinking": bool(thinking),
-                "force_reasoning": bool(thinking),
-            }
+        if (
+            thinking is not None
+            or effective_reasoning_strength is not None
+            or preserve_thinking
+        ):
+            template_arguments: dict[str, Any] = {}
+            if thinking is not None:
+                template_arguments["enable_thinking"] = bool(thinking)
+                template_arguments["force_reasoning"] = bool(thinking)
+            if preserve_thinking:
+                template_arguments["preserve_thinking"] = True
             if effective_reasoning_strength is not None:
-                handler_kwargs["extra_template_arguments"]["reasoning_strength"] = (
-                    effective_reasoning_strength
-                )
+                template_arguments["reasoning_strength"] = effective_reasoning_strength
+                if handler == "generic":
+                    template_arguments["reasoning_effort"] = (
+                        effective_reasoning_strength
+                    )
+            handler_kwargs["extra_template_arguments"] = template_arguments
         if image_min_tokens_override is not None:
             handler_kwargs["image_min_tokens"] = image_min_tokens_override
         if image_max_tokens_override is not None:
@@ -1435,6 +1538,11 @@ def _native_model_kwargs(
             native_speculative_api,
             native_configuration,
         )
+        if native_configuration["mtp_provider"] == "internal":
+            # JamePeng's built-in MTP path requires the target model's NextN
+            # tensors to be loaded explicitly; the SpecConfig selects MTP but
+            # does not itself load those tensors.
+            model_kwargs["load_mtp"] = True
         if native_configuration["mtp_provider"] != "off":
             model_kwargs["n_seq_max"] = 1
     elif ngram_configuration["speculative_mode"] == "ngram":
@@ -1451,6 +1559,7 @@ def _native_model_kwargs(
             verbose=verbose,
             thinking=thinking,
             reasoning_strength=effective_reasoning_strength,
+            preserve_thinking=preserve_thinking,
             image_min_tokens=image_min_tokens_override,
             image_max_tokens=image_max_tokens_override,
             custom_chat_template=custom_chat_template,
@@ -1709,10 +1818,62 @@ def _capture_media_diagnostics(
     }
 
 
+def _create_completion_with_interrupt(
+    llm: _LlamaPublicAdapter,
+    *,
+    interrupt_callback: Any | None,
+    completion_kwargs: dict[str, Any],
+    reuse_kv_cache: bool,
+) -> Any:
+    """Run ordinary non-streaming completion while monitoring interruption."""
+    if interrupt_callback is None:
+        return llm.create_chat_completion(
+            reuse_kv_cache=reuse_kv_cache, **completion_kwargs
+        )
+    if not callable(getattr(llm._llama, "abort", None)):
+        raise BackendError(
+            "The installed llama-cpp-python backend does not expose Llama.abort(); "
+            "native ComfyUI cancellation is unavailable."
+        )
+    stop_watcher = Event()
+    interruption: list[BaseException] = []
+
+    def watch_interruption() -> None:
+        while not stop_watcher.wait(0.05):
+            try:
+                interrupt_callback()
+            except BaseException as exc:
+                interruption.append(exc)
+                try:
+                    llm.abort()
+                except Exception:
+                    _LOGGER.exception("Failed to signal native llama.cpp abort.")
+                return
+
+    watcher = Thread(
+        target=watch_interruption, name="llama-cpp-interrupt-watcher", daemon=True
+    )
+    watcher.start()
+    try:
+        result = llm.create_chat_completion(
+            reuse_kv_cache=reuse_kv_cache, **completion_kwargs
+        )
+    finally:
+        stop_watcher.set()
+        watcher.join()
+    if interruption:
+        raise interruption[0]
+    # A completion may finish before the watcher reaches its next 50 ms poll.
+    # Make one final main-thread check so an interrupt in that window is not lost.
+    interrupt_callback()
+    return result
+
+
 def run_chat(
     *,
     model_path: str,
     mmproj_path: str = "",
+    model_shards: list[str] | tuple[str, ...] | None = None,
     handler: str = "auto",
     system: str,
     prompt: str,
@@ -1725,7 +1886,12 @@ def run_chat(
     main_gpu: int = 0,
     n_threads: int = 0,
     flash_attention: str = "auto",
-    use_mmap: bool = True,
+    load_mode: str = "auto",
+    lazy_mode: str = "auto",
+    cpu_moe: bool = False,
+    n_cpu_moe: int = 0,
+    moe_cache_size: int = 0,
+    moe_cache_cpu_share: float = 0.0,
     type_k: str = "FP16",
     type_v: str = "FP16",
     max_tokens: int = 512,
@@ -1760,6 +1926,7 @@ def run_chat(
     custom_chat_template: str = "",
     reuse_kv_cache: bool = False,
     media_before_prompt: bool = False,
+    interrupt_callback: Any = None,
 ) -> LlamaCppResult:
     if not isinstance(reuse_kv_cache, bool):
         raise InputNormalizationError("reuse_kv_cache must be a boolean.")
@@ -1775,6 +1942,7 @@ def run_chat(
     )
     ngram_configuration = normalize_ngram_speculative(ngram_speculative)
     resolved_model = _resolve_file(model_path, label="model_path", required=True)
+    resolved_model_shards = _resolve_model_shards(model_shards)
     has_media = bool(media.items)
     resolved_mmproj = (
         _resolve_file(mmproj_path, label="mmproj_path", required=False)
@@ -1851,6 +2019,10 @@ def run_chat(
     messages = _build_messages(
         system, prompt, media, media_before_prompt=media_before_prompt
     )
+    # Avoid loading a large native model when ComfyUI has already requested
+    # cancellation before this node reaches inference.
+    if interrupt_callback is not None:
+        interrupt_callback()
     native = bindings or _import_bindings()
     native_speculative_api = None
     if (
@@ -1879,6 +2051,7 @@ def run_chat(
             model_kwargs, chat_handler = _native_model_kwargs(
                 native,
                 model_path=resolved_model,
+                model_shards=resolved_model_shards,
                 mmproj_path=resolved_mmproj,
                 has_media=has_media,
                 handler=handler,
@@ -1893,7 +2066,12 @@ def run_chat(
                 main_gpu=main_gpu,
                 n_threads=n_threads,
                 flash_attention=flash_attention,
-                use_mmap=use_mmap,
+                load_mode=load_mode,
+                lazy_mode=lazy_mode,
+                cpu_moe=cpu_moe,
+                n_cpu_moe=n_cpu_moe,
+                moe_cache_size=moe_cache_size,
+                moe_cache_cpu_share=moe_cache_cpu_share,
                 type_k=type_k,
                 type_v=type_v,
                 n_ubatch_override=n_ubatch_override,
@@ -1937,6 +2115,7 @@ def run_chat(
                     llm,
                     thinking=thinking,
                     reasoning_strength=effective_reasoning_strength,
+                    preserve_thinking=preserve_thinking,
                     custom_chat_template=custom_chat_template,
                 )
             if (
@@ -1986,16 +2165,18 @@ def run_chat(
                 custom_chat_template=custom_chat_template,
             )
             completion_kwargs.update(budget_arguments)
-            completion = llm.create_chat_completion(
+            completion = _create_completion_with_interrupt(
+                llm,
+                interrupt_callback=interrupt_callback,
+                completion_kwargs=completion_kwargs,
                 reuse_kv_cache=reuse_kv_cache,
-                **completion_kwargs,
             )
-            generation_seconds = time.perf_counter() - generation_started
             if not isinstance(completion, dict):
                 raise BackendError(
-                    "llama-cpp-python returned a streaming or non-object response unexpectedly."
+                    "llama-cpp-python returned a non-object response unexpectedly."
                 )
             raw = completion
+            generation_seconds = time.perf_counter() - generation_started
             if (
                 native_configuration is not None
                 or ngram_configuration["speculative_mode"] == "ngram"
@@ -2081,7 +2262,10 @@ def run_chat(
             cleanup_seconds = time.perf_counter() - cleanup_started
 
     if execution_error is not None:
-        if isinstance(execution_error, (BackendError, InputNormalizationError)):
+        if (
+            isinstance(execution_error, (BackendError, InputNormalizationError))
+            or execution_error.__class__.__name__ == "InterruptProcessingException"
+        ):
             raise execution_error
         raise BackendError(
             f"llama-cpp-python inference failed: {execution_error}"

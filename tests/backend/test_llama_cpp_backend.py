@@ -1,5 +1,6 @@
 import base64
 import sys
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -15,12 +16,16 @@ from backend.backends.llama_cpp import (
 from backend.core import (
     BackendError,
     InputNormalizationError,
+    MediaBundle,
     normalize_audio,
     normalize_images,
     normalize_media,
     normalize_video,
 )
-from backend.llama_cpp.llama_cpp_session_cleanup import close_tracked_sessions
+from backend.llama_cpp.llama_cpp_session_cleanup import (
+    close_tracked_sessions,
+    unload_tracked_sessions,
+)
 from tests.backend.tensor_stub import VideoInputStub, silent_audio, solid_image
 
 NATIVE_EVENTS = []
@@ -100,11 +105,30 @@ class FakeLlama:
             self.chat_handler = None
         type(self).instances.append(self)
 
+    def abort(self):
+        self.aborted = True
+
     def create_chat_completion(self, **kwargs):
+        self.aborted = False
         self.completion_kwargs = kwargs
         self.completion_kwargs_history.append(kwargs)
         if type(self).generation_error is not None:
             raise type(self).generation_error
+        if kwargs.get("stream"):
+            return iter(
+                [
+                    {"choices": [{"delta": {"reasoning_content": "thinking"}}]},
+                    {"choices": [{"delta": {"content": "hello"}}]},
+                    {
+                        "choices": [{"delta": {}, "finish_reason": "stop"}],
+                        "usage": {
+                            "prompt_tokens": 10,
+                            "completion_tokens": 2,
+                            "total_tokens": 12,
+                        },
+                    },
+                ]
+            )
         return type(self).response
 
     def tokenize(self, value, *, add_bos, special):
@@ -365,6 +389,42 @@ def test_target_only_path_does_not_import_or_pass_speculative_binding(
     )
 
     assert "draft_model" not in FakeLlama.instances[0].kwargs
+    assert "model_shards" not in FakeLlama.instances[0].kwargs
+
+
+def test_additional_model_shards_are_resolved_and_forwarded(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    ple = tmp_path / "ple.gguf"
+    ple.write_bytes(b"ple")
+
+    run_chat(
+        model_path=str(model),
+        model_shards=[str(ple)],
+        system="",
+        prompt="hello",
+        media=normalize_images(None),
+        bindings=make_bindings(),
+    )
+
+    assert FakeLlama.instances[0].kwargs["model_shards"] == (str(ple.resolve()),)
+
+
+def test_model_shards_reject_a_single_string_before_loading(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    with pytest.raises(
+        InputNormalizationError, match="model_shards must be a list or tuple"
+    ):
+        run_chat(
+            model_path=str(model),
+            model_shards="ple.gguf",
+            system="",
+            prompt="hello",
+            media=normalize_images(None),
+            bindings=make_bindings(),
+        )
+
+    assert FakeLlama.instances == []
 
 
 def test_text_only_generate_omits_selected_mmproj_but_forwards_thinking(tmp_path):
@@ -901,6 +961,7 @@ def test_qwen35_internal_mtp_passes_none_and_validates_embedded_nextn(tmp_path):
     assert config.kwargs["draft_model_path"] is None
     assert config.kwargs["spec_type"] == "draft-mtp"
     assert FakeLlama.instances[0].kwargs["speculative"] is config
+    assert FakeLlama.instances[0].kwargs["load_mtp"] is True
     assert result.metrics["speculative"]["mtp_provider"] == "internal"
     assert result.metrics["speculative"]["draft_model"] is None
     assert result.metrics["speculative"]["n_layer_nextn"] == 2
@@ -1024,7 +1085,6 @@ def test_spec_type_none_runs_target_only_even_with_a_stale_draft_selection(tmp_p
     [
         ("draft-dflash", "off"),
         ("draft-dspark", "off"),
-        ("draft-mtp", "internal"),
     ],
 )
 def test_native_speculative_rejects_media_before_loading(
@@ -1309,6 +1369,50 @@ def test_retained_session_reuses_model_until_prompt_end_unload(tmp_path):
     assert session.closed is True
     assert instance.closed is True
     assert instance.close_count == 1
+
+
+def test_prompt_end_unloads_native_model_but_keeps_session_reusable(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+    session = LlamaCppSession(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+
+    first = session.generate(
+        system="",
+        prompt="first request",
+        media=MediaBundle(()),
+        max_tokens=32,
+        seed=123,
+        stop="",
+    )
+    first_instance = FakeLlama.instances[0]
+    assert first.metrics["model_unloaded"] is False
+    assert first_instance.closed is False
+
+    unload_tracked_sessions()
+
+    assert session.closed is False
+    assert first_instance.closed is True
+
+    second = session.generate(
+        system="",
+        prompt="second request",
+        media=MediaBundle(()),
+        max_tokens=32,
+        seed=123,
+        stop="",
+    )
+    assert len(FakeLlama.instances) == 2
+    second_instance = FakeLlama.instances[1]
+    assert second_instance.closed is False
+    assert second.metrics["session"]["model_reused"] is False
+
+    close_tracked_sessions()
+    assert session.closed is True
+    assert second_instance.closed is True
 
 
 def test_retained_session_allows_kv_prefix_reuse_with_media_before_prompt(tmp_path):
@@ -2187,3 +2291,359 @@ def test_retained_session_uses_custom_chat_template(tmp_path):
     assert len(FakeJinjaFormatter.instances) == 1
     assert FakeJinjaFormatter.instances[0].kwargs["template"] == custom_template
     assert result.metrics["configuration"]["custom_chat_template"] is True
+
+
+def test_unloading_native_model_keeps_session_handle_reusable(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    session = LlamaCppSession(
+        model_path=str(model),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+
+    first = session.generate(
+        system="",
+        prompt="first",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+    first_instance = FakeLlama.instances[0]
+    assert first.metrics["session"]["model_reused"] is False
+
+    session.unload_model()
+
+    assert session.closed is False
+    assert first_instance.closed is True
+
+    second = session.generate(
+        system="",
+        prompt="second",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+
+    assert len(FakeLlama.instances) == 2
+    assert second.metrics["session"]["model_reused"] is False
+    assert FakeLlama.instances[1].closed is False
+    session.close()
+
+
+def test_generation_error_releases_model_without_closing_session_handle(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    session = LlamaCppSession(
+        model_path=str(model),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+    FakeLlama.generation_error = RuntimeError("temporary generation failure")
+
+    with pytest.raises(BackendError, match="temporary generation failure"):
+        session.generate(
+            system="",
+            prompt="first",
+            media=normalize_media(),
+            max_tokens=8,
+            seed=-1,
+            stop="",
+        )
+
+    assert session.closed is False
+    assert FakeLlama.instances[0].closed is True
+
+    FakeLlama.generation_error = None
+    result = session.generate(
+        system="",
+        prompt="retry",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+
+    assert len(FakeLlama.instances) == 2
+    assert result.metrics["session"]["model_reused"] is False
+    session.close()
+
+
+def test_generation_remains_non_streaming_without_interrupt_callback(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    result = run_chat(
+        model_path=str(model),
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        max_tokens=16,
+        bindings=make_bindings(),
+    )
+    assert result.response == "done"
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is False
+
+
+def test_non_streaming_completion_aborts_when_interrupted(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    original_create = FakeLlama.create_chat_completion
+
+    def blocking_create(self, **kwargs):
+        self.completion_kwargs = kwargs
+        deadline = time.monotonic() + 2
+        while not getattr(self, "aborted", False) and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert self.aborted is True
+        return {
+            "choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]
+        }
+
+    FakeLlama.create_chat_completion = blocking_create
+    checks = []
+
+    def interrupt():
+        checks.append(True)
+        if len(checks) >= 2:
+            raise type("InterruptProcessingException", (BaseException,), {})(
+                "interrupted"
+            )
+
+    try:
+        with pytest.raises(BaseException, match="interrupted") as error:
+            run_chat(
+                model_path=str(model),
+                system="",
+                prompt="hello",
+                media=normalize_media(),
+                max_tokens=16,
+                bindings=make_bindings(),
+                interrupt_callback=interrupt,
+            )
+    finally:
+        FakeLlama.create_chat_completion = original_create
+
+    assert error.value.__class__.__name__ == "InterruptProcessingException"
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is False
+    assert FakeLlama.instances[0].aborted is True
+    assert FakeLlama.instances[0].closed is True
+
+
+def test_native_session_unloads_model_after_comfyui_interrupt(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    original_create = FakeLlama.create_chat_completion
+
+    def blocking_create(self, **kwargs):
+        self.completion_kwargs = kwargs
+        while not getattr(self, "aborted", False):
+            time.sleep(0.005)
+        return {
+            "choices": [{"message": {"content": "partial"}, "finish_reason": "abort"}]
+        }
+
+    FakeLlama.create_chat_completion = blocking_create
+    session = LlamaCppSession(
+        model_path=str(model),
+        handler="auto",
+        bindings=make_bindings(),
+    )
+
+    class InterruptProcessingException(BaseException):
+        pass
+
+    checks = []
+
+    def interrupt():
+        checks.append(True)
+        if len(checks) >= 2:
+            raise InterruptProcessingException("ComfyUI requested cancellation")
+
+    try:
+        with pytest.raises(InterruptProcessingException):
+            session.generate(
+                system="",
+                prompt="cancel this generation",
+                media=normalize_media(),
+                max_tokens=16,
+                seed=-1,
+                stop="",
+                interrupt_callback=interrupt,
+            )
+    finally:
+        FakeLlama.create_chat_completion = original_create
+
+    assert session.closed is False
+    assert FakeLlama.instances[0].aborted is True
+    assert FakeLlama.instances[0].closed is True
+
+    result = session.generate(
+        system="",
+        prompt="retry after cancellation",
+        media=normalize_media(),
+        max_tokens=8,
+        seed=-1,
+        stop="",
+    )
+    assert result.response == "done"
+    assert len(FakeLlama.instances) == 2
+    assert result.metrics["session"]["model_reused"] is False
+    session.close()
+
+
+def test_interrupt_before_model_load_skips_native_initialization(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    class InterruptProcessingException(BaseException):
+        pass
+
+    def interrupt():
+        raise InterruptProcessingException("cancel before load")
+
+    with pytest.raises(InterruptProcessingException, match="cancel before load"):
+        run_chat(
+            model_path=str(model),
+            system="",
+            prompt="hello",
+            media=normalize_media(),
+            max_tokens=16,
+            bindings=make_bindings(),
+            interrupt_callback=interrupt,
+        )
+
+    assert FakeLlama.instances == []
+
+
+def test_fast_completion_checks_for_interrupt_after_watcher_stops(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    class InterruptProcessingException(BaseException):
+        pass
+
+    checks = []
+
+    def interrupt():
+        checks.append(True)
+        if len(checks) == 2:
+            raise InterruptProcessingException("interrupt after fast completion")
+
+    with pytest.raises(
+        InterruptProcessingException, match="interrupt after fast completion"
+    ):
+        run_chat(
+            model_path=str(model),
+            system="",
+            prompt="hello",
+            media=normalize_media(),
+            max_tokens=16,
+            bindings=make_bindings(),
+            interrupt_callback=interrupt,
+        )
+
+    assert len(checks) == 2
+    assert len(FakeLlama.instances) == 1
+    assert FakeLlama.instances[0].completion_kwargs["stream"] is False
+    assert FakeLlama.instances[0].closed is True
+
+
+def test_internal_mtp_supports_multimodal_target_with_projector(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+    FakeLlama.nextn_layers = 2
+
+    result = run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="generic",
+        system="",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        gpu_layers="all",
+        spec_type="draft-mtp",
+        mtp_provider="internal",
+        spec_n_max=2,
+        bindings=make_bindings(generic=FakeHandler),
+        speculative_api=make_speculative_api(),
+    )
+
+    assert FakeLlama.instances[0].kwargs["load_mtp"] is True
+    assert FakeHandler.instances[0].kwargs["mmproj_path"] == str(mmproj)
+    assert result.metrics["speculative"]["mtp_provider"] == "internal"
+    assert result.media_diagnostics["requested"]["image_count"] == 1
+
+
+def test_llama_0412_model_loading_and_moe_options_are_forwarded(tmp_path):
+    model, _ = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        load_mode="mmap",
+        lazy_mode="on",
+        cpu_moe=True,
+        n_cpu_moe=3,
+        moe_cache_size=64 * 1024 * 1024,
+        moe_cache_cpu_share=0.25,
+        bindings=make_bindings(),
+    )
+
+    kwargs = FakeLlama.instances[0].kwargs
+    assert kwargs["load_mode"] == 1
+    assert kwargs["lazy_mode"] == 2
+    assert kwargs["cpu_moe"] is True
+    assert kwargs["n_cpu_moe"] == 3
+    assert kwargs["moe_cache_size"] == 64 * 1024 * 1024
+    assert kwargs["moe_cache_cpu_share"] == 0.25
+    assert "use_mmap" not in kwargs
+
+
+def test_jinja_template_receives_qwen4_reasoning_and_preserve_kwargs(tmp_path):
+    model, _ = gguf_files(tmp_path)
+    FakeLlama.metadata = {"tokenizer.chat_template": "{{ enable_thinking }}"}
+    configured_formatters = []
+
+    def to_handler(formatter):
+        configured_formatters.append(formatter)
+        return formatter
+
+    run_chat(
+        model_path=str(model),
+        system="",
+        prompt="continue the conversation",
+        media=normalize_media(),
+        thinking=True,
+        reasoning_strength="high",
+        preserve_thinking=True,
+        bindings=make_bindings(
+            jinja_formatter_class=FakeJinjaFormatter,
+            chat_formatter_to_handler=to_handler,
+        ),
+    )
+
+    configured_formatters[0](messages=[])
+    formatter = FakeJinjaFormatter.instances[0]
+    assert formatter.call_kwargs["enable_thinking"] is True
+    assert formatter.call_kwargs["force_reasoning"] is True
+    assert formatter.call_kwargs["preserve_thinking"] is True
+    assert formatter.call_kwargs["reasoning_effort"] == "high"
+    assert formatter.call_kwargs["reasoning_strength"] == "high"
+
+
+def test_multimodal_jinja_handler_receives_preserve_thinking_kwargs(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="generic",
+        system="",
+        prompt="describe this image",
+        media=normalize_images(solid_image(1, 2, 2, 3, 0.5)),
+        thinking=True,
+        reasoning_strength="high",
+        preserve_thinking=True,
+        bindings=make_bindings(generic=FakeHandler),
+    )
+
+    arguments = FakeHandler.instances[0].kwargs["extra_template_arguments"]
+    assert arguments["enable_thinking"] is True
+    assert arguments["preserve_thinking"] is True
+    assert arguments["reasoning_effort"] == "high"

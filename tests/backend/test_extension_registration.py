@@ -192,19 +192,33 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
 
     class TrackedSession:
         closed = False
+        unload_count = 0
+
+        def unload_model(self):
+            self.unload_count += 1
 
         def close(self):
             self.closed = True
 
-    tracked_session = TrackedSession()
-    importlib.import_module(
+    cleanup_module = importlib.import_module(
         "backend.llama_cpp.llama_cpp_session_cleanup"
-    ).track_session(tracked_session)
+    )
+    tracked_session = TrackedSession()
+    cleanup_module.track_session(tracked_session)
     cleanup_provider.on_prompt_end("interrupted-prompt")
+    assert tracked_session.unload_count == 1
+    assert tracked_session.closed is False
+
+    # Process shutdown still permanently closes any retained handles.
+    cleanup_module.track_session(tracked_session)
+    cleanup_module.close_tracked_sessions()
     assert tracked_session.closed is True
 
     node_classes = asyncio.run(extension.get_node_list())
     schemas = [node_class.define_schema() for node_class in node_classes]
+
+    session_module = importlib.import_module("backend.nodes.llama_cpp_session")
+    assert "fingerprint_inputs" not in session_module.LlamaCppCreateSessionNode.__dict__
 
     assert isinstance(extension, ComfyExtension)
     assert [schema.node_id for schema in schemas] == [
@@ -801,6 +815,8 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "Qwen 3.5+ Thinking",
         "Qwen 3.8 Non-Thinking",
         "Qwen 3.8 Thinking",
+        "Qwen4 Non-thinking",
+        "Qwen4 Thinking",
         "Custom",
     ]
     assert all(
@@ -844,6 +860,23 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert qwen35_non_thinking_profile["recommended_reasoning_mode"] == "off"
     assert qwen35_non_thinking_profile["temperature"] == 0.7
     assert qwen35_non_thinking_profile["top_p"] == 0.8
+    qwen4_thinking_profile = compact_profile_class.execute(
+        **{**model_profile_defaults, "profile": "Qwen4 Thinking"}
+    )[0]
+    assert qwen4_thinking_profile["handler"] == "generic"
+    assert qwen4_thinking_profile["recommended_reasoning_mode"] == "on"
+    assert qwen4_thinking_profile["temperature"] == 1.0
+    assert qwen4_thinking_profile["top_p"] == 0.95
+    assert qwen4_thinking_profile["top_k"] == 20
+    assert qwen4_thinking_profile["min_p"] == 0.0
+    assert qwen4_thinking_profile["presence_penalty"] == 0.0
+    qwen4_non_thinking_profile = compact_profile_class.execute(
+        **{**model_profile_defaults, "profile": "Qwen4 Non-thinking"}
+    )[0]
+    assert qwen4_non_thinking_profile["recommended_reasoning_mode"] == "off"
+    assert qwen4_non_thinking_profile["temperature"] == 0.7
+    assert qwen4_non_thinking_profile["top_p"] == 0.8
+    assert qwen4_non_thinking_profile["presence_penalty"] == 1.5
     qwen3_vl_profile = compact_profile_class.execute(
         **{**model_profile_defaults, "profile": "Qwen 3 VL"}
     )[0]
@@ -874,7 +907,12 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "main_gpu",
         "n_threads",
         "flash_attention",
-        "use_mmap",
+        "load_mode",
+        "lazy_mode",
+        "cpu_moe",
+        "n_cpu_moe",
+        "moe_cache_size",
+        "moe_cache_cpu_share",
     ]
     assert hardware_schema.inputs[0].options["default"] == "auto"
     assert hardware_schema.inputs[1].options["options"] == ["FP16", "Q8_0", "Q4_0"]
@@ -883,7 +921,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "OLLAMA_IMAGE_LIST_LLAMA_CPP_HARDWARE_RUNTIME_PROFILE"
     )
     manual_hardware_profile = hardware_class.execute(
-        "cpu", "FP16", "FP16", 3, 8, "disabled", False
+        "cpu", "FP16", "FP16", 3, 8, "disabled", "none", "off", False, 0, 0, 0.0
     )[0]
     assert manual_hardware_profile == {
         "gpu_layers": "cpu",
@@ -892,10 +930,15 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "main_gpu": 3,
         "n_threads": 8,
         "flash_attention": "disabled",
-        "use_mmap": False,
+        "load_mode": "none",
+        "lazy_mode": "off",
+        "cpu_moe": False,
+        "n_cpu_moe": 0,
+        "moe_cache_size": 0,
+        "moe_cache_cpu_share": 0.0,
     }
     custom_hardware_profile = hardware_class.execute(
-        "auto", "Q8_0", "Q4_0", 1, 12, "enabled", False
+        "auto", "Q8_0", "Q4_0", 1, 12, "enabled", "mmap", "auto", False, 0, 0, 0.0
     )[0]
     assert custom_hardware_profile["type_k"] == "Q8_0"
     assert custom_hardware_profile["type_v"] == "Q4_0"
@@ -1155,9 +1198,9 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
         "mmproj_path",
         "model_profile",
         "hardware_profile",
+        "prefill_profile",
         "reasoning",
         "speculative",
-        "prefill_profile",
         "system",
         "prompt",
         "n_ctx",
@@ -1200,6 +1243,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert [field.name for field in create_session_schema.inputs] == [
         "model_path",
         "mmproj_path",
+        "model_shard_path",
         "model_profile",
         "custom_handler",
         "custom_chat_template",
@@ -1424,7 +1468,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     session_generate_class, session_generate_schema = registered[
         "LlamaCppMtmd_Generate"
     ]
-    assert session_generate_schema.is_input_list is True
+    assert session_generate_schema.is_input_list is False
     assert [field.name for field in session_generate_schema.inputs] == [
         "session",
         "system",
@@ -1830,7 +1874,12 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert captured_speculative_call["main_gpu"] == 0
     assert captured_speculative_call["n_threads"] == 0
     assert captured_speculative_call["flash_attention"] == "auto"
-    assert captured_speculative_call["use_mmap"] is True
+    assert captured_speculative_call["load_mode"] == "auto"
+    assert captured_speculative_call["lazy_mode"] == "auto"
+    assert captured_speculative_call["cpu_moe"] is False
+    assert captured_speculative_call["n_cpu_moe"] == 0
+    assert captured_speculative_call["moe_cache_size"] == 0
+    assert captured_speculative_call["moe_cache_cpu_share"] == 0.0
     assert captured_speculative_call["override_n_ubatch"] is False
     assert captured_speculative_call["override_image_min_tokens"] is False
     assert captured_speculative_call["override_image_max_tokens"] is False
@@ -2117,6 +2166,35 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     )
 
 
+def test_native_session_model_shard_selection_is_optional_and_resolved(monkeypatch):
+    install_comfy_api_stub(monkeypatch)
+    compact_module = importlib.import_module("backend.nodes.llama_cpp_compact")
+    monkeypatch.setattr(
+        compact_module,
+        "_resolve_gguf_selection",
+        lambda selection, *, label, required: (
+            "" if selection == "[none]" else f"/models/{selection}"
+        ),
+    )
+
+    base = compact_module.build_compact_session_kwargs(
+        model_path="main.gguf",
+        mmproj_path="[none]",
+        n_ctx=4096,
+        verbose=False,
+    )
+    assert base["model_shards"] == ()
+
+    with_shard = compact_module.build_compact_session_kwargs(
+        model_path="main.gguf",
+        mmproj_path="[none]",
+        model_shard_path="ple.gguf",
+        n_ctx=4096,
+        verbose=False,
+    )
+    assert with_shard["model_shards"] == ("/models/ple.gguf",)
+
+
 def test_compact_sequential_media_bundles_are_atomic_and_modality_ordered(monkeypatch):
     install_comfy_api_stub(monkeypatch)
     compact_module = importlib.import_module("backend.nodes.llama_cpp_compact")
@@ -2266,7 +2344,12 @@ def test_runtime_session_server_arguments_convert_profiles_without_native_api(
         "main_gpu": 2,
         "n_threads": 7,
         "flash_attention": "disabled",
-        "use_mmap": False,
+        "load_mode": "none",
+        "lazy_mode": "off",
+        "cpu_moe": False,
+        "n_cpu_moe": 0,
+        "moe_cache_size": 0,
+        "moe_cache_cpu_share": 0.0,
     }
     base_values = {
         "model_path": ["external/model-a.gguf"],

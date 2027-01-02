@@ -12,7 +12,7 @@ from .llama_cpp.llama_cpp_runtime import (
     initialize_llama_cpp_runtime,
     register_runtime_routes,
 )
-from .llama_cpp.llama_cpp_session_cleanup import close_tracked_sessions
+from .llama_cpp.llama_cpp_session_cleanup import unload_tracked_sessions
 from .nodes import (
     ClipImageListGenerateNode,
     JinjaChatTemplatePresetNode,
@@ -70,7 +70,8 @@ class LlamaCppSessionCleanupProvider(Caching.CacheProvider):
         return False
 
     def on_prompt_end(self, _prompt_id: str) -> None:
-        close_tracked_sessions()
+        # Keep cached native session handles valid, but release their VRAM allocations.
+        unload_tracked_sessions()
 
 
 class OllamaImageListExtension(ComfyExtension):
