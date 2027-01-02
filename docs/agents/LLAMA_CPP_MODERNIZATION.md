@@ -96,9 +96,9 @@ the loaded native model while preserving the reusable workflow session handle.
 For Qwen4, the native handler selector now has a dedicated `qwen4` route that uses
 JamePeng's `GenericMTMDChatHandler` with the GGUF's embedded chat template (or an
 explicitly supplied Qwen4 template). It passes Qwen4's `reasoning_effort` template
-argument and requests `reasoning_format="deepseek"` with the opening `<think>` marker
-treated as part of the generation prompt. This lets the non-streaming API populate
-`message.reasoning_content` separately from `message.content`. The existing `qwen35`
+argument and requests `reasoning_format="deepseek"` so the generated
+`<think>...</think>` block is returned as `message.reasoning_content` separately from
+`message.content`. The existing `qwen35`
 handler remains a separate path; real-model text and image validation is still required.
 
 ## Current validation boundary
