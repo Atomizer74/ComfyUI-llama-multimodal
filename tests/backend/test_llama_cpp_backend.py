@@ -2716,3 +2716,32 @@ def test_qwen4_non_thinking_keeps_reasoning_extraction_enabled(tmp_path):
 
     completion_kwargs = FakeLlama.instances[0].completion_kwargs
     assert completion_kwargs["reasoning_format"] == "deepseek"
+
+
+def test_qwen4_text_only_with_mmproj_uses_template_kwargs(tmp_path):
+    model, mmproj = gguf_files(tmp_path)
+
+    run_chat(
+        model_path=str(model),
+        mmproj_path=str(mmproj),
+        handler="qwen4",
+        system="",
+        prompt="hello",
+        media=normalize_media(),
+        thinking=True,
+        reasoning_strength="high",
+        preserve_thinking=False,
+        bindings=make_bindings(),
+    )
+
+    handler_kwargs = FakeLlama.instances[0].kwargs["chat_handler_kwargs"]
+    assert "preserve_thinking" not in handler_kwargs
+    assert "reasoning_effort" not in handler_kwargs
+    assert handler_kwargs["extra_template_arguments"] == {
+        "enable_thinking": True,
+        "force_reasoning": True,
+        "preserve_thinking": False,
+        "reasoning_strength": "high",
+        "reasoning_effort": "high",
+    }
+    assert FakeLlama.instances[0].completion_kwargs["reasoning_format"] == "deepseek"
