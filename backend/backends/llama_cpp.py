@@ -1357,6 +1357,7 @@ def _install_text_template_handler(
     bindings: LlamaCppBindings,
     llm: _LlamaPublicAdapter,
     *,
+    handler: str,
     thinking: bool | None,
     reasoning_strength: str | None,
     preserve_thinking: bool = False,
@@ -1422,8 +1423,8 @@ def _install_text_template_handler(
     if thinking is not None:
         template_arguments["enable_thinking"] = bool(thinking)
         template_arguments["force_reasoning"] = bool(thinking)
-    if preserve_thinking:
-        template_arguments["preserve_thinking"] = True
+    if preserve_thinking or handler == "qwen4":
+        template_arguments["preserve_thinking"] = bool(preserve_thinking)
     if reasoning_strength is not None:
         template_arguments["reasoning_strength"] = reasoning_strength
         template_arguments["reasoning_effort"] = reasoning_strength
@@ -2119,6 +2120,7 @@ def run_chat(
                 _install_text_template_handler(
                     native,
                     llm,
+                    handler=handler,
                     thinking=thinking,
                     reasoning_strength=effective_reasoning_strength,
                     preserve_thinking=preserve_thinking,
