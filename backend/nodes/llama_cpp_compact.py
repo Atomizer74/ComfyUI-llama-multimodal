@@ -117,7 +117,6 @@ _LEGACY_MODEL_PROFILE_DEFAULTS: dict[str, Any] = {
 _LEGACY_HANDLER_NAMES = (
     "auto",
     "generic",
-    "qwen4",
     "gemma4",
     "qwen3_vl",
     "qwen25_vl",
