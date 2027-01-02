@@ -2656,7 +2656,8 @@ def test_qwen4_multimodal_handler_uses_embedded_template_and_splits_thinking(tmp
             {
                 "message": {
                     "role": "assistant",
-                    "content": "Reasoning text</think>Final answer",
+                    "content": "Final answer",
+                    "reasoning_content": "Reasoning text",
                 }
             }
         ],
@@ -2693,12 +2694,12 @@ def test_qwen4_multimodal_handler_uses_embedded_template_and_splits_thinking(tmp
     assert completion_kwargs["reasoning_format"] == "deepseek"
     assert completion_kwargs["reasoning_start"] == "<think>"
     assert completion_kwargs["reasoning_end"] == "</think>"
-    assert completion_kwargs["reasoning_start_in_prompt"] is True
+    assert "reasoning_start_in_prompt" not in completion_kwargs
     assert result.thinking == "Reasoning text"
     assert result.response == "Final answer"
 
 
-def test_qwen4_non_thinking_does_not_enable_reasoning_extraction(tmp_path):
+def test_qwen4_non_thinking_keeps_reasoning_extraction_enabled(tmp_path):
     model, mmproj = gguf_files(tmp_path)
 
     run_chat(
@@ -2713,4 +2714,4 @@ def test_qwen4_non_thinking_does_not_enable_reasoning_extraction(tmp_path):
     )
 
     completion_kwargs = FakeLlama.instances[0].completion_kwargs
-    assert "reasoning_format" not in completion_kwargs
+    assert completion_kwargs["reasoning_format"] == "deepseek"
