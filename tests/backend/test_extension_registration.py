@@ -1612,6 +1612,7 @@ def test_extension_registers_v3_node_schemas_and_models_route(monkeypatch):
     assert llama_inputs["handler"].options["options"] == [
         "auto",
         "generic",
+        "qwen4",
         "gemma4",
         "qwen3_vl",
         "qwen25_vl",
