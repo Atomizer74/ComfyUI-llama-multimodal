@@ -2164,15 +2164,16 @@ def run_chat(
             }
             if stop:
                 completion_kwargs["stop"] = [stop]
-            if handler == "qwen4" and thinking is not False:
-                # Qwen4's template opens the compact <think> block in the prompt.
-                # Ask JamePeng's chat handler to return it as reasoning_content.
+            if handler == "qwen4":
+                # Qwen4 emits a compact <think>...</think> block in the completion.
+                # Use JamePeng's parser to move it into reasoning_content; when
+                # thinking is disabled or skipped adaptively, ordinary content passes
+                # through unchanged because no opening marker is present.
                 completion_kwargs.update(
                     {
                         "reasoning_format": "deepseek",
                         "reasoning_start": "<think>",
                         "reasoning_end": "</think>",
-                        "reasoning_start_in_prompt": True,
                     }
                 )
             budget_arguments, reasoning_budget_format = _reasoning_budget_arguments(
